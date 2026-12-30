@@ -18,7 +18,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.4.1"
+const version = "0.4.2"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -113,11 +113,14 @@ func (m *model) demo() {
 	m.rooms[1] = &room{messages: []message{
 		{ID: 119446, Created: time.Now().Add(-5 * time.Minute).Unix(), User: user{Username: "tea", Name: "白茶"}, Body: "刚下班，今天的晚霞好漂亮。"},
 		{ID: 119447, Created: time.Now().Add(-3 * time.Minute).Unix(), User: user{Username: "mountain", Name: "空山"}, Body: "湖边的日落是不是特别好看？"},
-		{ID: 119448, Created: time.Now().Add(-time.Minute).Unix(), User: user{Username: "island", Name: "小屿"}, Body: "分享一张刚画好的湖边日落。", Media: []media{{U: "/img/demo"}}},
+		{ID: 119448, Created: time.Now().Add(-time.Minute).Unix(), User: user{Username: "island", Name: "小屿"}, Body: "分享三张风景画，日落、月夜和清晨。", Media: []media{{U: "/img/demo"}, {U: "/img/moon"}, {U: "/img/morning"}}},
 		{ID: 119449, Created: time.Now().Unix(), User: user{Username: "me", Name: "你"}, Body: "这张我想留着做壁纸！", Mine: true},
 	}}
-	img, _, _ := image.Decode(bytes.NewReader(dusk))
-	m.cache["/img/demo"] = &picture{img: img, url: "/img/demo", info: imageInfo(img, "png", len(dusk))}
+	for i, data := range [][]byte{dusk, moon, morning} {
+		u := m.rooms[1].messages[2].Media[i].U
+		img, _, _ := image.Decode(bytes.NewReader(data))
+		m.cache[u] = &picture{img: img, url: u, info: imageInfo(img, "png", len(data))}
+	}
 }
 func (m *model) room() *room {
 	if m.rooms[m.g] == nil {
@@ -649,9 +652,9 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			} else {
 				m.status = "终端未报告 Sixel 支持，可用 o 打开原图"
 			}
-		case "k", "left":
+		case "a", "A", "k", "left":
 			return m.switchPhoto(-1)
-		case "j", "right":
+		case "d", "D", "j", "right":
 			return m.switchPhoto(1)
 		case "z", "0", "+", "=", "-":
 			center := m.bounds.Min.Add(m.bounds.Max).Div(2)

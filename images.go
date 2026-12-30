@@ -24,6 +24,12 @@ import (
 //go:embed assets/dusk.png
 var dusk []byte
 
+//go:embed assets/moon.png
+var moon []byte
+
+//go:embed assets/morning.png
+var morning []byte
+
 func imageInfo(img image.Image, format string, size int) string {
 	return fmt.Sprintf("%d×%d  ·  %s  ·  %d KB", img.Bounds().Dx(), img.Bounds().Dy(), strings.ToUpper(format), (size+1023)/1024)
 }

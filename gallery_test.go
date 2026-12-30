@@ -33,7 +33,7 @@ func TestClickGallery(t *testing.T) {
 		m.h = 44
 		r := m.room()
 		r.messages[1].Media = []media{{U: "/img/earlier"}}
-		r.messages[2].Media = append(r.messages[2].Media, media{U: "/img/second"}, media{U: "/img/blur", B: 1})
+		r.messages[2].Media = append(r.messages[2].Media[:1], media{U: "/img/second"}, media{U: "/img/blur", B: 1})
 		m.cache["/img/second"] = &picture{img: m.cache["/img/demo"].img}
 		m.cache["/img/earlier"] = &picture{img: m.cache["/img/demo"].img}
 		r.selected = 119449
@@ -127,5 +127,41 @@ func TestPreviewArrivalAndSend(t *testing.T) {
 	m.Update(cmd())
 	if m.room().messages[5].Body != "draft" {
 		t.Fatal("missing draft")
+	}
+}
+func TestDemoPhotoNavigation(t *testing.T) {
+	for _, w := range []int{38, 118} {
+		m := newModel(context.Background(), defaultSite, "demo")
+		m.w = w
+		m.key(letter("v"))
+		view := m.View()
+		if !strings.Contains(view, "[A 上一张]") || !strings.Contains(view, "[D 下一张]") {
+			t.Fatal(w, view)
+		}
+		for _, s := range []struct {
+			key  string
+			want int
+		}{{"a", 2}, {"D", 0}, {"d", 1}, {"A", 0}, {"j", 1}, {"k", 0}} {
+			m.key(letter(s.key))
+			if m.index != s.want {
+				t.Fatal(s)
+			}
+		}
+		clickAt(m, image.Pt(17, m.h-1))
+		if m.index != 1 || !strings.Contains(m.View(), "[2/3]") {
+			t.Fatal("mouse next")
+		}
+		clickAt(m, image.Pt(6, m.h-1))
+		if m.index != 0 {
+			t.Fatal("mouse previous")
+		}
+		m.room().messages[2].Media = m.room().messages[2].Media[:1]
+		if strings.Contains(m.View(), "上一张") || strings.Contains(m.View(), "下一张") {
+			t.Fatal("single image controls")
+		}
+		m.key(letter("d"))
+		if !strings.Contains(m.View(), "仅有一张") {
+			t.Fatal("missing feedback")
+		}
 	}
 }

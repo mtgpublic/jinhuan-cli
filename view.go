@@ -280,7 +280,7 @@ func (m *model) View() string {
 			"  鼠标      点击看图、点击昵称 @、右键菜单",
 			"  y         粘贴图片，也可用 Ctrl+V",
 			"  u         输入本地图片路径",
-			"  v         预览图片，j/k 切图，o 打开原图",
+			"  v         预览图片，a/d 切图，o 打开原图",
 			"  看图      双击或滚轮缩放，拖动平移，点空白关闭",
 			"  t         缩略图大小：自动 / 小 / 大",
 			"  x         取消回复、移除图片或回到最新",
@@ -457,6 +457,6 @@ func (m *model) viewer(msg message, pics []media) string {
 	if m.status != "" {
 		detail = fit(" "+simple(m.status), w-5)
 	}
-	lines = append(lines, line(" │")+muted(detail)+line("│"), line(" ╰"+strings.Repeat("─", w-5)+"╯"), m.tools())
+	lines = append(lines, line(" │")+muted(detail)+line("│"), line(" ╰"+strings.Repeat("─", w-5)+"╯"), m.tools(len(album)))
 	return screen(lines, w, h)
 }

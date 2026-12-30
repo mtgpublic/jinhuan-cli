@@ -104,6 +104,7 @@ func (m *model) album() ([]target, int) {
 func (m *model) switchPhoto(delta int) tea.Cmd {
 	all, pos := m.album()
 	if len(all) < 2 {
+		m.status = "当前仅有一张可预览图片"
 		return nil
 	}
 	next := all[(pos+delta+len(all))%len(all)]
@@ -192,9 +193,12 @@ func (m *model) lineWidth(row string) int {
 	}
 	return ansi.StringWidth(row)
 }
-func (m *model) tools() string {
+func (m *model) tools(count int) string {
 	bar := " "
-	for _, item := range []struct{ title, key string }{{"上一张", "k"}, {"下一张", "j"}, {"缩放", "z"}, {"关闭", "v"}, {"原图", "o"}, {"重试", "r"}, {"切换显示", "p"}} {
+	for _, item := range []struct{ title, key string }{{"A 上一张", "k"}, {"D 下一张", "j"}, {"缩放", "z"}, {"关闭", "v"}, {"原图", "o"}, {"重试", "r"}, {"切换显示", "p"}} {
+		if count < 2 && (item.key == "k" || item.key == "j") {
+			continue
+		}
 		if item.key == "o" && m.s == nil {
 			continue
 		}
