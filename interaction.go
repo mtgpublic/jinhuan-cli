@@ -30,7 +30,7 @@ func (m *model) repeat(i int) tea.Cmd {
 	m.status = "正在 +1…"
 	// Never interpret another user's text as a local command or attach the current draft.
 	return func() tea.Msg {
-		msg := message{ID: id, Body: body, Mine: true, User: user{Name: "你", Username: "me"}, Created: time.Now().Unix()}
+		msg := message{ID: id, Body: body, Mine: true, CanEdit: true, CanDelete: true, User: user{Name: "你", Username: "me"}, Created: time.Now().Unix()}
 		var err error
 		if s != nil {
 			msg, err = s.post(g, body, 0, nil)
@@ -48,6 +48,8 @@ func (m *model) contextKey(key string) tea.Cmd {
 			continue
 		}
 		switch key {
+		case "e", "m":
+			return m.messageMenu(msg, m.contextPic)
 		case "r", "enter":
 			r.reply = id
 			m.typing = true
@@ -97,9 +99,25 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		m.dragging = false
 		if clicked.action != "" && clicked == m.hit(v.X, v.Y) && image.Pt(v.X, v.Y) == m.origin {
 			switch clicked.action {
+			case "jump":
+				return m.jump(clicked.id)
+			case "replies":
+				return m.related(message{ID: clicked.id}, "replies")
+			case "draftReveal":
+				m.draftShown = m.room().file
+				return nil
+			case "more":
+				return m.mainMenu()
 			case "send":
 				return m.submit()
 			case "photo":
+				if m.covered(clicked.id, clicked.index) {
+					cmd := m.reveal(clicked.id, clicked.index)
+					if clicked.index == 0 {
+						return cmd
+					}
+					return tea.Batch(cmd, m.openPhoto(clicked.id, clicked.index))
+				}
 				return m.openPhoto(clicked.id, clicked.index)
 			case "1", "r":
 				m.contextID = clicked.id
@@ -125,6 +143,9 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 	m.dragging = false
 	m.down = target{}
 	if m.contextID != 0 {
+		if v.Button == tea.MouseButtonLeft && v.Y == m.menuY-1 {
+			return m.contextKey("e")
+		}
 		if v.Button == tea.MouseButtonLeft && v.Y == m.menuY && v.X >= 0 && v.X < 36 {
 			return m.contextKey([]string{"r", "a", "1"}[v.X/12])
 		}
@@ -150,7 +171,7 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		if v.Y == 0 {
 			return m.key(tea.KeyMsg{Type: tea.KeyTab})
 		}
-		if hit := m.hit(v.X, v.Y); hit.action == "send" {
+		if hit := m.hit(v.X, v.Y); hit.action == "more" || hit.action == "send" || hit.action == "draftReveal" {
 			m.down = hit
 			m.origin = image.Pt(v.X, v.Y)
 			return nil
@@ -173,6 +194,7 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		return m.moveRows(-3)
 	case tea.MouseButtonRight:
 		m.contextID = id
+		m.contextPic = m.hit(v.X, v.Y).index
 	case tea.MouseButtonLeft:
 		m.dragging = true
 		m.dragY = v.Y
@@ -334,7 +356,7 @@ func (m *model) overlay(lines []string, bottom int) {
 	m.visible = nil
 	if m.contextID != 0 {
 		m.menuY = bottom - 1
-		lines[m.menuY-1] = muted(fmt.Sprintf("  消息 #%d   Esc 取消", m.contextID))
+		lines[m.menuY-1] = muted(fmt.Sprintf(" [E 更多操作]  消息 #%d", m.contextID))
 		lines[m.menuY] = active(fit(" r 回复", 12)) + sky(fit(" a @发送者", 12)) + gold(fit(" 1 +1复读", 12))
 	} else if m.mention {
 		list := m.matches()

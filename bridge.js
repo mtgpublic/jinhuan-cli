@@ -42,11 +42,15 @@ async (origin, op, path, arg) => {
     if (op==='upload') {
       const bytes = Uint8Array.from(atob(arg.file), c=>c.charCodeAt(0))
       const blob = new Blob([bytes])
-      const bitmap = await createImageBitmap(blob)
-      const {width:w,height:h} = bitmap
-      bitmap.close()
+      let w=0,h=0
+      if(!arg.name){
+        const bitmap=await createImageBitmap(blob)
+        w=bitmap.width;h=bitmap.height
+        bitmap.close()
+      }
       const form = new FormData()
-      form.set('file',blob,'image')
+      form.set('file',blob,arg.name||'image')
+      if(arg.name)form.set('as','file')
       form.set('for','chat')
       form.set('nonce',arg.nonce)
       const res = await fetch(path,{method:'POST',body:form,redirect:'error',signal:AbortSignal.timeout(35000)})
@@ -54,11 +58,22 @@ async (origin, op, path, arg) => {
       if (!res.ok || !data.key) return {error:data.error || '图片上传失败'}
       return ok({key:data.key,w,h})
     }
-    if (op==='POST') {body=JSON.stringify(arg);headers['Content-Type']='application/json'}
-    const res=await fetch(path,{method:op==='POST'?'POST':'GET',body,headers,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000)})
+    const write=['POST','DELETE','PATCH','PUT'].includes(op)
+    if (write) {body=JSON.stringify(arg);headers['Content-Type']='application/json'}
+    const res=await fetch(path,{method:write?op:'GET',body,headers,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000)})
     if (!res.ok) {
       const data = await res.json().catch(()=>({}))
       return {status:res.status,error:typeof data.error==='string'?data.error:'请求失败 HTTP '+res.status}
+    }
+    if (op==='raw') {
+      const blob=await res.blob()
+      if(blob.size>20*1024*1024)return {error:'文件超过 20 MB'}
+      return ok(await new Promise((resolve,reject)=>{
+        const reader=new FileReader()
+        reader.onerror=reject
+        reader.onload=()=>resolve(reader.result.split(',')[1])
+        reader.readAsDataURL(blob)
+      }))
     }
     if (op==='image') {
       const blob=await res.blob()

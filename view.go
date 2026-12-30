@@ -149,6 +149,9 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 		return append(lines, body+muted("消息已撤回"), "", ""), links
 	}
 	if msg.Reply != nil {
+		if msg.Reply.ID > 0 {
+			links[len(lines)] = []region{{image.Rect(5, 0, w-3, 1), target{msg.Reply.ID, 0, "jump"}}}
+		}
 		lines = append(lines, body+muted(fit("回复  "+simple(msg.Reply.Text), w-8)))
 	}
 	if msg.Body != "" {
@@ -170,7 +173,13 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 		if msg.Body != "" {
 			lines = append(lines, "")
 		}
-		for _, s := range m.photo(pics[0], pw, ph) {
+		rows := []string{muted("[图片已遮罩 · 点击揭开]")}
+		if !m.covered(msg.ID, 0) {
+			first := pics[0]
+			first.B = 0
+			rows = m.photo(first, pw, ph)
+		}
+		for _, s := range rows {
 			links[len(lines)] = []region{{image.Rect(5, 0, 5+m.lineWidth(s), 1), target{msg.ID, 0, "photo"}}}
 			lines = append(lines, body+s)
 		}
@@ -189,6 +198,24 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 				lines = append(lines, row)
 			}
 		}
+	}
+	if len(msg.Reactions) > 0 {
+		var parts []string
+		for _, rx := range msg.Reactions {
+			mark := ""
+			if rx.Mine {
+				mark = "*"
+			}
+			parts = append(parts, fmt.Sprintf("%s%s %d", mark, simple(rx.Emoji), rx.Count))
+		}
+		lines = append(lines, body+gold(strings.Join(parts, "  ")))
+	}
+	for _, b := range msg.Boosts {
+		lines = append(lines, body+sky(simple(b.Username+" · "+b.Text)))
+	}
+	if msg.ReplyCount > 0 {
+		links[len(lines)] = []region{{image.Rect(5, 0, 18, 1), target{msg.ID, 0, "replies"}}}
+		lines = append(lines, body+muted(fmt.Sprintf("%d 条回复", msg.ReplyCount)))
 	}
 	if len(lines) == 2 {
 		lines = append(lines, body+muted("此消息请在网页端查看"))
@@ -260,21 +287,32 @@ func (m *model) View() string {
 	m.frames = nil
 	m.targets = nil
 	w, h := m.w, m.h
+	if m.hidden {
+		m.hits = nil
+		return screen(nil, w, h)
+	}
 	if w < 38 || h < 10 {
+		m.hits = nil
 		return screen([]string{"请放大终端窗口（至少 38 × 10）"}, w, h)
 	}
 	if m.mode != "demo" && m.mode != "chat" {
 		return m.welcome()
+	}
+	if m.page != nil {
+		return m.panelView()
 	}
 	if m.menu {
 		return m.groupMenu()
 	}
 	if m.help {
 		return screen([]string{"", mint("  尽欢 CLI  /  快捷键"), "",
+			"  m / e     群聊菜单 / 消息操作",
+			"  f / s     消息收藏 / 收藏的表情",
+			"  /         搜索 · 双击 Esc 隐藏终端",
 			"  i         输入文字，Enter 发送，Esc 回到浏览",
 			"  g         群聊菜单，数字直接进入，b/n 翻页",
 			"  j / k     选择下一条 / 上一条消息",
-			"  b / n     向上 / 向下翻阅长消息",
+			"  PgUp/Dn   翻页，B 遮罩图片",
 			"  r         回复选中消息",
 			"  1 / +     直接复读正文，@ 搜索成员",
 			"  鼠标      点击看图、点击昵称 @、右键菜单",
@@ -292,7 +330,7 @@ func (m *model) View() string {
 		if i := m.photoMessage(); i >= 0 {
 			msg := r.messages[i]
 			pics := msg.pics()
-			if m.index < len(pics) && pics[m.index].B == 0 {
+			if m.index < len(pics) {
 				return m.viewer(msg, pics)
 			}
 		}
@@ -308,8 +346,10 @@ func (m *model) View() string {
 		lines = append(lines, rule("消息流"), "")
 	}
 	var preview []string
-	if r.file != nil {
-		if h >= 17 {
+	if r.file != nil && r.file.source == nil {
+		if m.masked && m.draftShown != r.file {
+			preview = []string{muted("[待发图片已遮罩 · 点击揭开]")}
+		} else if h >= 17 {
 			pw, ph := m.previewBounds(w-4, h-6)
 			if m.cell.w > 0 && !m.blocks {
 				preview = m.reserve(&r.file.thumb, pw, min(5, ph))
@@ -350,21 +390,30 @@ func (m *model) View() string {
 		} else {
 			label += " · "
 		}
-		label += fmt.Sprintf("待发送图片 %d×%d", r.file.width, r.file.height)
+		if r.file.source != nil {
+			label += fmt.Sprintf("收藏附件 × %d", len(r.file.source.Media))
+		} else {
+			label += fmt.Sprintf("待发送图片 %d×%d", r.file.width, r.file.height)
+		}
 	}
-	divider := rule(label)
+	divider := line("──────") + muted(" "+label+" ") + line(strings.Repeat("─", max(0, w-9-ansi.StringWidth(label))))
 	if label == "" {
 		divider = line(strings.Repeat("─", w-1))
 	}
 	if m.status != "" {
-		divider = gold(" " + simple(m.status))
+		divider = gold("       " + simple(m.status))
 	}
 	if m.input.Value() != "" || r.file != nil {
 		x := w - 9
 		m.targets = append(m.targets, region{image.Rect(x, len(lines), x+6, len(lines)+1), target{action: "send"}})
 		divider = fit(divider, x) + mint("[发送]")
 	}
+	m.targets = append(m.targets, region{image.Rect(0, len(lines), 6, len(lines)+1), target{action: "more"}})
+	divider = sky("[菜单]") + ansi.Cut(divider, 6, w-1)
 	lines = append(lines, divider)
+	if m.masked && r.file != nil && r.file.source == nil && m.draftShown != r.file {
+		m.targets = append(m.targets, region{image.Rect(3, len(lines), 31, len(lines)+1), target{action: "draftReveal"}})
+	}
 	for _, s := range preview {
 		lines = append(lines, "   "+s)
 	}
@@ -397,6 +446,9 @@ func (m *model) header() string {
 	} else if !m.lastRead.IsZero() {
 		badge = mint("● 轮询")
 	}
+	if m.masked {
+		badge = gold("遮罩")
+	}
 	title := " " + light("尽欢 CLI") + "  " + badge + line("  │  ") + sky("# "+simple(g.Name))
 	if g.Members > 0 {
 		title += muted(fmt.Sprintf("  在线 %d/%d", g.Online, g.Members))
@@ -422,7 +474,11 @@ func (m *model) viewer(msg message, pics []media) string {
 	caption := fmt.Sprintf(" 图片预览  [%d/%d]  ·  %s  ·  #%d ", pos+1, len(album), simple(author), msg.ID)
 	title := ansi.Truncate(strings.ReplaceAll(caption, "\n", " "), w-8, "…")
 	lines := []string{m.header(), line(" ╭─") + light(title) + line(strings.Repeat("─", max(0, w-5-ansi.StringWidth(title)))+"╮")}
-	body := m.preview(pic, w-10, h-7)
+	body := []string{muted("[图片已遮罩 · 点击揭开]")}
+	if !m.covered(msg.ID, m.index) {
+		pic.B = 0
+		body = m.preview(pic, w-10, h-7)
+	}
 	rows := h - 5
 	gap := max(0, (rows-len(body))/2)
 	width := 0

@@ -1,0 +1,215 @@
+package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	"fmt"
+	tea "github.com/charmbracelet/bubbletea"
+	"image/png"
+	"slices"
+	"strings"
+)
+
+type sticker struct {
+	ID          int `json:"message_id"`
+	Index       int
+	URL         string
+	Unavailable bool
+}
+
+func (st sticker) path() string { return fmt.Sprintf("/api/chat/stickers/%d/%d", st.ID, st.Index) }
+func (m *model) addSticker(id, index int, u string) tea.Cmd {
+	if m.s == nil {
+		st := sticker{ID: id, Index: index, URL: u}
+		if !slices.Contains(m.stickers, st) {
+			m.stickers = append(m.stickers, st)
+		}
+		return m.finish("已添加到表情包")
+	}
+	return m.action("POST", msgPath(id)+"/sticker", dict{"index": index}, "已添加到表情包")
+}
+func (m *model) stickerList() tea.Cmd {
+	var out struct{ Items []sticker }
+	apply := func() tea.Cmd {
+		p := m.show("收藏的表情 · 选择预览")
+		for _, st := range out.Items {
+			label := fmt.Sprintf("#%d  第 %d 张", st.ID, st.Index+1)
+			if st.Unavailable {
+				label += " · 已失效"
+			}
+			p.add(label, func() tea.Cmd {
+				detail := m.show(label)
+				detail.add("移除收藏", func() tea.Cmd {
+					return m.confirm("移除此表情？", func() tea.Cmd {
+						if m.s == nil {
+							m.stickers = slices.DeleteFunc(m.stickers, func(x sticker) bool { return x == st })
+							return m.finish("已移除")
+						}
+						return m.action("DELETE", st.path(), nil, "已移除")
+					})
+				})
+				if st.Unavailable {
+					return nil
+				}
+				var fresh struct{ Item sticker }
+				load := func() tea.Cmd { return m.loadSaved(detail, fresh.Item.URL, true) }
+				if m.s == nil {
+					fresh.Item = st
+					return load()
+				}
+				return m.request("GET", st.path(), nil, &fresh, load)
+			})
+		}
+		return nil
+	}
+	if m.s == nil {
+		out.Items = m.stickers
+		return apply()
+	}
+	return m.request("GET", "/api/chat/stickers", nil, &out, apply)
+}
+func (m *model) loadSaved(p *panel, u string, stage bool) tea.Cmd {
+	if !safeImage(u) {
+		return m.report(fmt.Errorf("图片地址不可用"))
+	}
+	s := m.s
+	var f *attachment
+	var demo []byte
+	if s == nil && m.cache[u] != nil && m.cache[u].img != nil {
+		var buf bytes.Buffer
+		if e := png.Encode(&buf, m.cache[u].img); e != nil {
+			return m.report(e)
+		}
+		demo = buf.Bytes()
+	}
+	return m.work(func() error {
+		var b []byte
+		var e error
+		if s == nil {
+			b = demo
+		} else if e = s.call("raw", u, nil, &b); e != nil {
+			return e
+		}
+		f, e = preparePaste(b)
+		return e
+	}, func() tea.Cmd {
+		p.image = &f.thumb
+		if stage {
+			p.add("放入输入框 · Enter 再发送", func() tea.Cmd {
+				if m.room().file != nil {
+					return m.report(fmt.Errorf("请先移除已有附件"))
+				}
+				m.finish("")
+				return m.finishPaste(pasteResult{file: f})
+			})
+			p.pick = len(p.rows) - 1
+		}
+		return nil
+	})
+}
+func (m *model) savedList(cursor string) tea.Cmd {
+	var out struct {
+		Items []struct {
+			ID          int
+			Body        string
+			Unavailable bool
+			Attachments []string
+		}
+		Next string
+	}
+	apply := func() tea.Cmd {
+		p := m.show("消息收藏")
+		add := func(msg message, missing bool) {
+			label := msg.Body
+			if label == "" {
+				label = "[附件]"
+			}
+			if missing {
+				label = "[来源已失效]"
+			}
+			p.add(fmt.Sprintf("#%d  %s", msg.ID, label), func() tea.Cmd {
+				path := fmt.Sprintf("/api/chat/favorites/%d", msg.ID)
+				show := func() tea.Cmd {
+					d := m.show("收藏 #" + fmt.Sprint(msg.ID))
+					if !missing {
+						if len(msg.Media) > 0 && m.s != nil && msg.Version != "" {
+							d.add("填入正文和全部附件", func() tea.Cmd {
+								if m.room().file != nil {
+									return m.report(fmt.Errorf("请先移除已有附件"))
+								}
+								m.room().file = &attachment{source: &msg}
+								return m.insert(msg.Body)
+							})
+						}
+						if msg.Body != "" {
+							d.add("预览全文", func() tea.Cmd { m.showText("收藏全文", msg.Body); return nil })
+							d.add("填入正文", func() tea.Cmd { return m.insert(msg.Body) })
+						}
+						for i, pic := range msg.pics() {
+							if pic.B == 0 && pic.K != "v" {
+								d.add(fmt.Sprintf("预览附件 %d", i+1), func() tea.Cmd { return m.loadSaved(m.show("收藏图片"), pic.U, true) })
+							}
+						}
+					}
+					d.add("取消收藏", func() tea.Cmd {
+						return m.confirm("取消收藏？", func() tea.Cmd {
+							if m.s == nil {
+								m.favorites = slices.DeleteFunc(m.favorites, func(x message) bool { return x.ID == msg.ID })
+								return m.finish("已取消收藏")
+							}
+							return m.action("DELETE", path, nil, "已取消收藏")
+						})
+					})
+					return nil
+				}
+				if m.s == nil || missing {
+					return show()
+				}
+				return m.request("GET", path+"/media", nil, &msg, show)
+			})
+		}
+		if m.s == nil {
+			for _, x := range m.favorites {
+				add(x, false)
+			}
+		} else {
+			for _, x := range out.Items {
+				add(message{ID: x.ID, Body: x.Body}, x.Unavailable)
+			}
+			if out.Next != "" {
+				p.add("下一页", func() tea.Cmd { return m.savedList(out.Next) })
+			}
+		}
+		return nil
+	}
+	if m.s == nil {
+		return apply()
+	}
+	return m.request("GET", "/api/chat/favorites?before="+strings.TrimSpace(cursor), nil, &out, apply)
+}
+
+// Keep the server-side reference until the user confirms sending. The
+// service rechecks ownership and version when it copies the attachments.
+func (s *session) postSaved(g int, body string, reply int, source message) (message, error) {
+	var prepared struct {
+		Media    []dict
+		Favorite struct {
+			ID      int
+			Version string
+		}
+	}
+	err := s.call("POST", fmt.Sprintf("/api/chat/favorites/%d/prepare", source.ID), dict{"nonce": rand.Text()}, &prepared)
+	if err != nil {
+		return message{}, err
+	}
+	if prepared.Favorite.ID != source.ID || prepared.Favorite.Version != source.Version || len(prepared.Media) == 0 {
+		return message{}, fmt.Errorf("来源消息已变化，请重新打开收藏")
+	}
+	payload := dict{"command_id": rand.Text(), "body": body, "reply_to": reply, "media": prepared.Media, "favorite": dict{"id": source.ID, "version": source.Version, "editedCaption": true}}
+	var out struct{ Message message }
+	err = s.call("POST", fmt.Sprintf("/api/chat/groups/%d/messages", g), payload, &out)
+	if err == nil && out.Message.ID == 0 {
+		err = fmt.Errorf("未收到消息回执")
+	}
+	return out.Message, err
+}

@@ -62,7 +62,10 @@ func passwordLogin(parent context.Context, site, name, password string) connecte
 		}
 		return connected{err: e}
 	}
-	var list struct{ Groups []group }
+	var list struct {
+		Groups []group
+		Manage bool `json:"can_manage"`
+	}
 	e = s.call("GET", "/api/chat/groups", nil, &list)
 	if e != nil || len(list.Groups) == 0 {
 		s.close()
@@ -71,6 +74,7 @@ func passwordLogin(parent context.Context, site, name, password string) connecte
 		}
 		return connected{err: e}
 	}
+	s.manage = list.Manage
 	var me struct{ User user }
 	if s.call("GET", "/api/me", nil, &me) == nil {
 		s.account = me.User.Username
@@ -107,29 +111,37 @@ func (s *session) httpCall(op, path string, arg, out any) error {
 	case "upload":
 		data := arg.(map[string]any)
 		b := data["file"].([]byte)
-		cfg, format, e := image.DecodeConfig(bytes.NewReader(b))
-		if e != nil {
-			return e
+		name, _ := data["name"].(string)
+		isFile := name != ""
+		if !isFile {
+			cfg, format, e := image.DecodeConfig(bytes.NewReader(b))
+			if e != nil {
+				return e
+			}
+			name = "image." + format
+			r := out.(*uploadResult)
+			r.W, r.H = cfg.Width, cfg.Height
 		}
-		r := out.(*uploadResult)
-		r.W, r.H = cfg.Width, cfg.Height
 		var buf bytes.Buffer
 		form := multipart.NewWriter(&buf)
-		f, e := form.CreateFormFile("file", "image."+format)
+		f, e := form.CreateFormFile("file", name)
 		if e != nil {
 			return e
 		}
 		f.Write(b)
+		if isFile {
+			form.WriteField("as", "file")
+		}
 		form.WriteField("for", "chat")
 		form.WriteField("nonce", data["nonce"].(string))
 		form.Close()
 		body, method, mime = &buf, "POST", form.FormDataContentType()
-	case "POST":
+	case "POST", "DELETE", "PATCH", "PUT":
 		b, e := json.Marshal(arg)
 		if e != nil {
 			return e
 		}
-		body, method, mime = bytes.NewReader(b), "POST", "application/json"
+		body, method, mime = bytes.NewReader(b), op, "application/json"
 	}
 	req, e := http.NewRequestWithContext(s.ctx, method, s.origin+path, body)
 	if e != nil {
@@ -156,7 +168,7 @@ func (s *session) httpCall(op, path string, arg, out any) error {
 		}
 		return fmt.Errorf("尽欢返回 HTTP %d，请检查网络和登录状态", resp.StatusCode)
 	}
-	if op == "image" {
+	if op == "image" || op == "raw" {
 		b, e := io.ReadAll(io.LimitReader(resp.Body, 20<<20+1))
 		if e != nil {
 			return e

@@ -12,6 +12,7 @@ import (
 
 type position struct{ ID, Scroll int }
 type reading struct {
+	Mask  bool
 	Last  int
 	Rooms map[int]position
 	path  string
@@ -29,6 +30,7 @@ func (m *model) openPositions() {
 	if data, e := os.ReadFile(p.path); e == nil {
 		_ = json.Unmarshal(data, p)
 	}
+	m.masked = p.Mask
 	if p.Rooms == nil {
 		p.Rooms = map[int]position{}
 	}

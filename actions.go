@@ -1,0 +1,218 @@
+package main
+
+import (
+	"fmt"
+	"github.com/atotto/clipboard"
+	tea "github.com/charmbracelet/bubbletea"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+func (m *model) copyText(text string) tea.Cmd {
+	return m.work(func() error { return clipboard.WriteAll(text) }, func() tea.Cmd { return m.finish("已复制") })
+}
+func (m *model) messageMenu(msg message, index int) tea.Cmd {
+	if msg.Deleted {
+		return m.finish("消息已撤回")
+	}
+	p := m.show(fmt.Sprintf("#%d · %s", msg.ID, msg.User.label()))
+	id := msg.ID
+	path := msgPath(id)
+	for _, item := range []struct{ label, key string }{{"回复", "r"}, {"@ 发送者", "a"}, {"+1 复读", "1"}} {
+		if item.key == "1" && msg.Body == "" {
+			continue
+		}
+		p.add(item.label, func() tea.Cmd { m.finish(""); m.contextID = id; return m.contextKey(item.key) })
+	}
+	p.add("引用", func() tea.Cmd {
+		body := msg.Body
+		if body == "" {
+			body = "[图片]"
+		}
+		name := strings.NewReplacer("\"", "", "[", "", "]", "").Replace(msg.User.label())
+		m.room().reply = id
+		return m.insert(fmt.Sprintf("[quote=\"%s, msg:%d\"]%.300s[/quote] ", name, id, body))
+	})
+	p.add("表情回应", func() tea.Cmd { return m.emojiMenu(msg) })
+	p.add("短句回应", func() tea.Cmd {
+		initial := ""
+		for _, b := range msg.Boosts {
+			if b.Mine {
+				initial = b.Text
+			}
+		}
+		return m.ask("短句回应 · 清空撤销", initial, func(v string) tea.Cmd { return m.mutate(msg, "boosts", strings.TrimSpace(v)) })
+	})
+	p.add("谁回应了", func() tea.Cmd { return m.related(msg, "reactions") })
+	p.add("查看回复", func() tea.Cmd { return m.related(msg, "replies") })
+	if msg.Reply != nil && msg.Reply.ID > 0 {
+		p.add("跳到原消息", func() tea.Cmd { return m.jump(msg.Reply.ID) })
+	}
+	if msg.System == "" && (len(msg.Redpack) == 0 || string(msg.Redpack) == "null") {
+		p.add("收藏消息", func() tea.Cmd {
+			if m.s == nil {
+				m.favorites = slices.DeleteFunc(m.favorites, func(x message) bool { return x.ID == id })
+				m.favorites = append([]message{msg}, m.favorites...)
+				return m.finish("已收藏消息")
+			}
+			return m.action("POST", path+"/favorite", dict{}, "已收藏消息")
+		})
+	}
+	if msg.Body != "" {
+		p.add("复制文字", func() tea.Cmd { return m.copyText(msg.Body) })
+		p.add("查看全文", func() tea.Cmd { m.showText("消息全文", msg.Body); return nil })
+	}
+	if pics := msg.pics(); len(pics) > 0 {
+		index = min(index, len(pics)-1)
+		pic := pics[index]
+		if m.shown[target{id, index, "photo"}] {
+			p.add("重新遮罩这张图", func() tea.Cmd { delete(m.shown, target{id, index, "photo"}); m.finish(""); return tea.ClearScreen })
+		}
+		p.add("查看图片", func() tea.Cmd { m.finish(""); return m.openPhoto(id, index) })
+		if pic.B == 0 && pic.K != "v" {
+			p.add(fmt.Sprintf("添加表情 · 第 %d 张", index+1), func() tea.Cmd { return m.addSticker(id, index, pic.U) })
+		}
+		if pic.B == 0 {
+			p.add("复制图片链接", func() tea.Cmd { return m.copyText(m.site + pic.U) })
+			if m.s != nil {
+				p.add("下载图片", func() tea.Cmd { return m.download(pic.U, "") })
+			}
+		}
+	}
+	if msg.Post != 0 {
+		p.add("查看帖子 · 网页", func() tea.Cmd { return m.webPage(fmt.Sprintf("/m/%d", msg.Post)) })
+	} else if len(msg.pics()) > 0 || strings.Contains(msg.Body, "https://") {
+		p.add("转成帖子", func() tea.Cmd { return m.toPost(msg.ID) })
+	}
+	if msg.System == "chat_poll" {
+		p.add("查看投票", func() tea.Cmd { return m.activity("polls", id) })
+	}
+	if msg.System == "chat_rollcall" {
+		p.add("查看接龙", func() tea.Cmd { return m.activity("rollcalls", id) })
+	}
+	if msg.CanEdit && msg.Body != "" {
+		p.add("编辑消息", func() tea.Cmd {
+			return m.ask("编辑消息", msg.Body, func(v string) tea.Cmd {
+				if strings.TrimSpace(v) == "" {
+					return m.report(fmt.Errorf("请填写正文"))
+				}
+				return m.mutate(msg, "edit", v)
+			})
+		})
+	}
+	if msg.CanDelete {
+		label := "撤回"
+		if !msg.Mine {
+			label = "删除"
+		}
+		p.add(label, func() tea.Cmd {
+			return m.confirm(fmt.Sprintf("确认%s #%d？", label, id), func() tea.Cmd { return m.mutate(msg, "delete", "") })
+		})
+	}
+	return nil
+}
+func (m *model) mutate(msg message, op, value string) tea.Cmd {
+	path, verb := msgPath(msg.ID), "POST"
+	var body dict
+	var out struct{ Message message }
+	switch op {
+	case "edit":
+		verb = "PATCH"
+		body = dict{"body": value}
+	case "delete":
+		verb = "DELETE"
+	case "boosts":
+		path += "/boosts"
+		body = dict{"text": value}
+	case "reactions":
+		path += "/reactions"
+		body = dict{"emoji": value}
+	}
+	apply := func() tea.Cmd {
+		if op == "delete" {
+			out.Message = message{ID: msg.ID, Created: msg.Created, User: msg.User, Deleted: true}
+		}
+		if out.Message.ID != msg.ID {
+			return m.report(fmt.Errorf("未收到消息回执"))
+		}
+		m.room().merge([]message{out.Message})
+		return m.finish("已更新")
+	}
+	if m.s != nil {
+		return m.request(verb, path, body, &out, apply)
+	}
+	switch op {
+	case "edit":
+		msg.Body = value
+	case "reactions":
+		i := slices.IndexFunc(msg.Reactions, func(r reaction) bool { return r.Emoji == value })
+		if i < 0 {
+			msg.Reactions = append(msg.Reactions, reaction{value, 1, true})
+		} else {
+			msg.Reactions = slices.Delete(msg.Reactions, i, i+1)
+		}
+	case "boosts":
+		msg.Boosts = nil
+		if value != "" {
+			msg.Boosts = []boost{{"你", value, true}}
+		}
+	}
+	out.Message = msg
+	return apply()
+}
+func (m *model) emojiMenu(msg message) tea.Cmd {
+	p := m.show("表情 · 再次回应可取消")
+	for _, emoji := range strings.Fields("❤️ 👍 😆 😮 👏 🎊 🤗 😳 🥲 🦃 😺 😂 🤣 😭 🔥 🤔 👀 🤝 😍 😅 😘 😎 🥳 🥰 😢 🙏 💯 🎉") {
+		mark := ""
+		for _, rx := range msg.Reactions {
+			if rx.Mine && rx.Emoji == emoji {
+				mark = " ✓"
+			}
+		}
+		p.add(emoji+mark, func() tea.Cmd {
+			if msg.ID == 0 {
+				return m.insert(emoji)
+			}
+			return m.mutate(msg, "reactions", emoji)
+		})
+	}
+	return nil
+}
+func (m *model) related(msg message, kind string) tea.Cmd {
+	type entry struct {
+		ID                          int
+		Name, Username, Emoji, Text string
+	}
+	var out struct{ Items []entry }
+	apply := func() tea.Cmd {
+		p := m.show("消息 #" + strconv.Itoa(msg.ID))
+		for _, x := range out.Items {
+			name := x.Name
+			if name == "" {
+				name = x.Username
+			}
+			if kind == "replies" {
+				p.add(name+"  "+x.Text, func() tea.Cmd { return m.jump(x.ID) })
+			} else {
+				p.add(x.Emoji+"  "+name, nil)
+			}
+		}
+		return nil
+	}
+	if m.s == nil {
+		if kind == "reactions" {
+			for _, r := range msg.Reactions {
+				out.Items = append(out.Items, entry{Name: "你", Emoji: r.Emoji})
+			}
+		} else {
+			for _, x := range m.room().messages {
+				if x.Reply != nil && x.Reply.ID == msg.ID {
+					out.Items = append(out.Items, entry{Name: x.User.label(), ID: x.ID, Text: x.Body})
+				}
+			}
+		}
+		return apply()
+	}
+	return m.request("GET", msgPath(msg.ID)+"/"+kind, nil, &out, apply)
+}

@@ -15,6 +15,8 @@ import (
 )
 
 type group struct {
+	Pinned          bool
+	Notify          int `json:"notify_level"`
 	Online, Members int
 	Notice          string
 	ID              int
@@ -34,15 +36,37 @@ func (u user) label() string {
 	return u.Username
 }
 
+type reaction struct {
+	Emoji string
+	Count int
+	Mine  bool
+}
+type boost struct {
+	Username, Text string
+	Mine           bool
+}
 type message struct {
+	Version    string
+	Reactions  []reaction
+	Boosts     []boost
+	CanEdit    bool   `json:"can_edit"`
+	CanDelete  bool   `json:"can_delete"`
+	ReplyCount int    `json:"reply_count"`
+	System     string `json:"system_kind"`
+	Post       int    `json:"meme_id"`
+	Redpack    json.RawMessage
+
 	ID            int
 	User          user
 	Body, Image   string
 	Media         []media
 	Created       int64 `json:"created_at"`
 	Mine, Deleted bool
-	Expired       bool                                   `json:"media_expired"`
-	Reply         *struct{ Name, Username, Text string } `json:"reply_to"`
+	Expired       bool `json:"media_expired"`
+	Reply         *struct {
+		ID                   int
+		Name, Username, Text string
+	} `json:"reply_to"`
 }
 
 func (m message) pics() []media {
@@ -76,6 +100,7 @@ type history struct {
 var errAccess = errors.New("群聊访问权限已变化，请重新登录")
 
 type session struct {
+	manage  bool
 	account string
 	native  *nativeClient
 	ctx     context.Context
@@ -135,7 +160,10 @@ func login(ctx context.Context, origin string, headless bool) (*session, []group
 		if data.User == nil {
 			continue
 		}
-		var list struct{ Groups []group }
+		var list struct {
+			Groups []group
+			Manage bool `json:"can_manage"`
+		}
 		if err := s.call("GET", "/api/chat/groups", nil, &list); err != nil {
 			return nil, nil, err
 		}
@@ -149,6 +177,7 @@ func login(ctx context.Context, origin string, headless bool) (*session, []group
 		if err := s.call("panel", "", nil, nil); err != nil {
 			return nil, nil, err
 		}
+		s.manage = list.Manage
 		s.account = data.User.Username
 		ok = true
 		return s, list.Groups, nil
@@ -188,16 +217,19 @@ func (s *session) read(id, after int, since int64, before int) (h history, err e
 	return
 }
 func (s *session) post(g int, body string, reply int, file []byte) (message, error) {
+	return s.postFile(g, body, reply, file, "")
+}
+func (s *session) postFile(g int, body string, reply int, file []byte, name string) (message, error) {
 	data := map[string]any{"body": body, "reply_to": reply, "command_id": rand.Text()}
 	if len(file) > 0 {
 		var uploaded uploadResult
-		if e := s.call("upload", "/api/uploads", map[string]any{"file": file, "nonce": rand.Text()}, &uploaded); e != nil {
+		if e := s.call("upload", "/api/uploads", map[string]any{"file": file, "name": name, "nonce": rand.Text()}, &uploaded); e != nil {
 			return message{}, e
 		}
 		if uploaded.Key == "" {
 			return message{}, errors.New("未收到上传回执")
 		}
-		data["media"] = []any{map[string]any{"key": uploaded.Key, "w": uploaded.W, "h": uploaded.H}}
+		data["media"] = []any{map[string]any{"key": uploaded.Key, "name": name, "w": uploaded.W, "h": uploaded.H}}
 	}
 	var sent struct{ Message message }
 	e := s.call("POST", fmt.Sprintf("/api/chat/groups/%d/messages", g), data, &sent)

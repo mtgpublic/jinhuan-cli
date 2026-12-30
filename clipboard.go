@@ -8,7 +8,7 @@ import (
 	"image/png"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
+	"github.com/atotto/clipboard"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/disintegration/imaging"
 	"golang.org/x/image/bmp"
@@ -17,14 +17,17 @@ import (
 var noPicture = errors.New("剪贴板里没有可用图片，请先复制图片或截图")
 
 type attachment struct {
+	source        *message
 	data          []byte
 	thumb         picture
 	width, height int
 }
 type pasteResult struct {
-	file *attachment
-	err  error
-	text bool
+	file    *attachment
+	err     error
+	text    bool
+	raw     string
+	replace bool
 }
 
 func preparePaste(data []byte) (*attachment, error) {
@@ -91,12 +94,23 @@ func dibPNG(dib []byte) ([]byte, error) {
 }
 
 func (m *model) paste(allowText bool) tea.Cmd {
+	if m.room().file != nil {
+		m.status = "请先移除已有附件"
+		return nil
+	}
 	m.pasting = true
 	m.status = "正在读取剪贴板…"
 	return func() tea.Msg {
 		b, err := clipboardImage()
 		if err != nil {
-			return pasteResult{err: err, text: allowText && errors.Is(err, noPicture)}
+			if errors.Is(err, noPicture) {
+				if raw, e := clipboard.ReadAll(); e == nil && raw != "" {
+					if _, ok, _ := pastedPath(raw); ok || allowText {
+						return pasteResult{text: true, raw: raw}
+					}
+				}
+			}
+			return pasteResult{err: err}
 		}
 		f, err := preparePaste(b)
 		return pasteResult{file: f, err: err}
@@ -107,13 +121,16 @@ func (m *model) finishPaste(v pasteResult) tea.Cmd {
 	m.status = ""
 	if v.text {
 		m.typing = true
-		return textinput.Paste
+		return m.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(v.raw), Paste: true})
 	}
 	if v.err != nil {
 		m.status = v.err.Error()
 		return nil
 	}
 	m.typing = true
+	if v.replace {
+		m.input.Reset()
+	}
 	m.room().file = v.file
 	return nil
 }

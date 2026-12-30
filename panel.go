@@ -1,0 +1,263 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+)
+
+type option struct {
+	label string
+	run   func() tea.Cmd
+}
+type panel struct {
+	title     string
+	rows      []option
+	pick, top int
+	field     *textinput.Model
+	submit    func(string) tea.Cmd
+	back      *panel
+	info      string
+	image     *picture
+	reveal    bool
+}
+type menus struct {
+	page       *panel
+	pending    bool
+	favorites  []message
+	stickers   []sticker
+	contextPic int
+}
+type complete struct {
+	apply func() tea.Cmd
+	err   error
+}
+type dict = map[string]any
+
+func (p *panel) add(label string, fn func() tea.Cmd) { p.rows = append(p.rows, option{label, fn}) }
+func (m *model) show(title string) *panel {
+	p := &panel{title: title, back: m.page}
+	m.page = p
+	return p
+}
+func (m *model) finish(info string) tea.Cmd { m.page = nil; m.status = info; return nil }
+func (m *model) ask(title, initial string, submit func(string) tea.Cmd) tea.Cmd {
+	p := m.show(title)
+	f := textinput.New()
+	f.Focus()
+	f.SetCursorMode(textinput.CursorStatic)
+	f.SetValue(initial)
+	f.CursorEnd()
+	p.field = &f
+	p.submit = submit
+	return nil
+}
+func (m *model) confirm(title string, fn func() tea.Cmd) tea.Cmd {
+	p := m.show(title)
+	p.add("取消", func() tea.Cmd { m.page = p.back; return nil })
+	p.add("确认", fn)
+	return nil
+}
+
+// Menu callbacks run synchronously on the event loop. Only network and file
+// work runs in a command, with state changes returned to Update.
+func (m *model) work(job func() error, apply func() tea.Cmd) tea.Cmd {
+	m.pending = true
+	return func() tea.Msg { return complete{apply, job()} }
+}
+func (m *model) request(method, path string, body, out any, apply func() tea.Cmd) tea.Cmd {
+	s := m.s
+	if s == nil {
+		m.status = "此操作需要登录"
+		if m.page != nil {
+			m.page.info = m.status
+		}
+		return nil
+	}
+	return m.work(func() error { return s.call(method, path, body, out) }, apply)
+}
+func (m *model) groupPath(path string) string {
+	return fmt.Sprintf("/api/chat/groups/%d/%s", m.g, path)
+}
+func msgPath(id int) string { return fmt.Sprintf("/api/chat/messages/%d", id) }
+func (m *model) action(verb, path string, data any, ok string) tea.Cmd {
+	return m.request(verb, path, data, nil, func() tea.Cmd { return m.finish(ok) })
+}
+func (m *model) report(err error) tea.Cmd {
+	m.status = err.Error()
+	if m.page != nil {
+		m.page.info = m.status
+	}
+	return nil
+}
+func (m *model) panelView() string {
+	p := m.page
+	w, h := m.w, m.h
+	lines := []string{between(mint(" "+simple(p.title)), sky("[返回] "), w-1), line(strings.Repeat("─", w-1))}
+	hint := " ↑↓ 选择   Enter 打开   Esc 返回"
+	if p.field != nil {
+		p.field.Width = w - 7
+		p.field.SetCursor(p.field.Position())
+		lines = append(lines, "", " "+p.field.View())
+		hint = " Enter 确认   Esc 返回"
+	} else {
+		n := h - 4
+		p.top = max(0, min(p.pick, max(p.top, p.pick-n+1)))
+		if len(p.rows) == 0 {
+			lines = append(lines, muted(" 暂无内容"))
+		}
+		for i := p.top; i < len(p.rows) && i < p.top+n; i++ {
+			row := fit("  "+simple(p.rows[i].label), w-1)
+			if i == p.pick {
+				row = active("> " + row[2:])
+			}
+			lines = append(lines, row)
+		}
+		if len(p.rows) > n {
+			hint = fmt.Sprintf(" %d/%d  ↑↓ 选择   Esc 返回", p.pick+1, len(p.rows))
+		}
+		if p.image != nil && len(lines) < h-3 {
+			if m.masked && !p.reveal {
+				lines = append(lines, " [图片已遮罩 · 点击揭开]")
+			} else {
+				var rows []string
+				if m.cell.w > 0 && !m.blocks {
+					rows = m.reserve(p.image, w-5, h-len(lines)-2)
+				} else {
+					rows = p.image.lines(w-5, h-len(lines)-2)
+				}
+				for _, row := range rows {
+					lines = append(lines, "  "+row)
+				}
+			}
+		}
+	}
+	for len(lines) < h-2 {
+		lines = append(lines, "")
+	}
+	m.paint(lines)
+	info := p.info
+	if m.pending {
+		info = "处理中…"
+	}
+	return screen(append(lines, gold(" "+simple(info)), muted(hint)), w, h)
+}
+func (m *model) panelKey(k tea.KeyMsg) tea.Cmd {
+	p := m.page
+	key := k.String()
+	if key == "esc" {
+		m.page = p.back
+		return nil
+	}
+	p.info = ""
+	if p.field != nil {
+		if key == "enter" {
+			return p.submit(p.field.Value())
+		}
+		var cmd tea.Cmd
+		*p.field, cmd = p.field.Update(k)
+		return cmd
+	}
+	switch key {
+	case "b", "B":
+		p.reveal = false
+		return m.toggleMask()
+	case "q", "left":
+		m.page = p.back
+	case "up", "k":
+		p.pick--
+	case "down", "j":
+		p.pick++
+	case "pgup":
+		p.pick -= m.h - 4
+	case "pgdown":
+		p.pick += m.h - 4
+	case "home":
+		p.pick = 0
+	case "end":
+		p.pick = len(p.rows) - 1
+	case "enter", "right":
+		if p.pick >= 0 && p.pick < len(p.rows) && p.rows[p.pick].run != nil {
+			return p.rows[p.pick].run()
+		}
+	}
+	p.pick = max(0, min(p.pick, len(p.rows)-1))
+	return nil
+}
+func (m *model) panelMouse(v tea.MouseMsg) tea.Cmd {
+	if v.Action != tea.MouseActionPress {
+		return nil
+	}
+	p := m.page
+	switch v.Button {
+	case tea.MouseButtonWheelDown:
+		if p.field == nil {
+			return m.panelKey(tea.KeyMsg{Type: tea.KeyDown})
+		}
+	case tea.MouseButtonWheelUp:
+		if p.field == nil {
+			return m.panelKey(tea.KeyMsg{Type: tea.KeyUp})
+		}
+	case tea.MouseButtonLeft:
+		if v.Y == 0 {
+			m.page = p.back
+			return nil
+		}
+		i := v.Y - 2 + p.top
+		if p.field == nil && i >= 0 && i < len(p.rows) && v.Y < m.h-2 {
+			p.pick = i
+			return m.panelKey(tea.KeyMsg{Type: tea.KeyEnter})
+		}
+		if p.image != nil && v.Y >= 2+len(p.rows) && v.Y < m.h-2 {
+			p.reveal = !p.reveal
+		}
+	}
+	return nil
+}
+func (m *model) showText(title, body string) *panel {
+	p := m.show(title)
+	m.detailRows(p, body)
+	return p
+}
+func (m *model) detailRows(p *panel, body string) {
+	for _, s := range strings.Split(ansi.Hardwrap(simple(body), m.w-5, true), "\n") {
+		p.add(s, nil)
+	}
+}
+func (m *model) insert(text string) tea.Cmd {
+	m.page = nil
+	m.typing = true
+	v := []rune(m.input.Value())
+	i := m.input.Position()
+	m.input.SetValue(string(v[:i]) + text + string(v[i:]))
+	m.input.SetCursor(i + utf8.RuneCountInString(text))
+	return nil
+}
+func (m *model) jump(id int) tea.Cmd {
+	r := m.room()
+	m.finish("")
+	m.scroll = 0
+	for _, msg := range r.messages {
+		if msg.ID == id {
+			r.selected = id
+			return m.images()
+		}
+	}
+	if m.s == nil {
+		return m.finish("原消息已不可用")
+	}
+	m.serial++
+	m.loading = false
+	m.lastRead = time.Time{}
+	r.messages = nil
+	r.since = 0
+	r.after = 0
+	r.ahead = false
+	r.selected = id
+	return m.refresh(0)
+}

@@ -56,7 +56,7 @@ func (m *model) openPhoto(id, index int) tea.Cmd {
 			continue
 		}
 		pics := msg.pics()
-		if index >= len(pics) || pics[index].B != 0 {
+		if index < 0 || index >= len(pics) {
 			m.status = "此图片无法预览，请在网站查看"
 			return nil
 		}
@@ -90,7 +90,7 @@ func (m *model) album() ([]target, int) {
 	current := m.photoMessage()
 	for i, msg := range m.room().messages {
 		for j, p := range msg.pics() {
-			if p.B != 0 {
+			if p.B != 0 && m.covered(msg.ID, j) && !(i == current && j == m.index) {
 				continue
 			}
 			if i == current && j == m.index {
@@ -195,7 +195,7 @@ func (m *model) lineWidth(row string) int {
 }
 func (m *model) tools(count int) string {
 	bar := " "
-	for _, item := range []struct{ title, key string }{{"A 上一张", "k"}, {"D 下一张", "j"}, {"缩放", "z"}, {"关闭", "v"}, {"原图", "o"}, {"重试", "r"}, {"切换显示", "p"}} {
+	for _, item := range []struct{ title, key string }{{"A 上一张", "k"}, {"D 下一张", "j"}, {"缩放", "z"}, {"关闭", "v"}, {"S 添加表情", "s"}, {"原图", "o"}, {"重试", "r"}, {"切换显示", "p"}} {
 		if count < 2 && (item.key == "k" || item.key == "j") {
 			continue
 		}
@@ -246,6 +246,9 @@ func (m *model) viewerMouse(v tea.MouseMsg) tea.Cmd {
 	}
 	if !pt.In(m.bounds) {
 		return m.closePhoto()
+	}
+	if m.covered(m.photoID, m.index) {
+		return m.reveal(m.photoID, m.index)
 	}
 	m.dragging = true
 	m.origin = pt
