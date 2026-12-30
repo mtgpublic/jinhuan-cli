@@ -25,6 +25,7 @@ type stickerReady struct {
 	p                 *panel
 	generation, index int
 	img               image.Image
+	cached            [stickerPageSize]image.Image
 }
 
 func (m *model) removeSticker(st sticker) tea.Cmd {
@@ -48,7 +49,8 @@ func (m *model) gridPage(i int) tea.Cmd {
 	return m.gridLoad(p, 0)
 }
 
-// Load one thumbnail at a time. A page change invalidates in-flight results.
+// Return consecutive disk hits together so the terminal paints a warm page once.
+// A page change invalidates in-flight results.
 // Only a separately revalidated full image may be staged for sending.
 func (m *model) gridLoad(p *panel, i int) tea.Cmd {
 	g := p.grid
@@ -57,7 +59,7 @@ func (m *model) gridLoad(p *panel, i int) tea.Cmd {
 	}
 	for ; i < stickerPageSize && p.top+i < len(g.items); i++ {
 		st := g.items[p.top+i]
-		if st.Unavailable || !safeImage(st.URL) {
+		if g.thumbs[i] != nil || st.Unavailable || !safeImage(st.URL) {
 			continue
 		}
 		if m.s == nil {
@@ -68,12 +70,20 @@ func (m *model) gridLoad(p *panel, i int) tea.Cmd {
 		}
 		s := m.s
 		v := stickerReady{p: p, generation: g.generation, index: i}
+		// Copy the current page before returning to the event loop.
+		items := slices.Clone(g.items[p.top:min(p.top+stickerPageSize, len(g.items))])
 		return func() tea.Msg {
-			var b []byte
-			if s.call("raw", st.URL, nil, &b) == nil {
-				if f, e := preparePaste(b); e == nil {
-					v.img = imaging.Fit(f.thumb.img, 256, 192, imaging.Linear)
+			v.img = s.savedThumb(st.URL)
+			for j := i + 1; j < len(items); j++ {
+				next := items[j]
+				if next.Unavailable || !safeImage(next.URL) {
+					continue
 				}
+				im := s.disk.image("saved:" + next.URL)
+				if im == nil {
+					break
+				}
+				v.cached[j] = im
 			}
 			return v
 		}
@@ -88,6 +98,11 @@ func (m *model) gridReady(v stickerReady) tea.Cmd {
 	for p := m.page; p != nil; p = p.back {
 		if p == v.p {
 			g.thumbs[v.index] = v.img
+			for j, im := range v.cached {
+				if im != nil {
+					g.thumbs[j] = im
+				}
+			}
 			g.sheet = picture{}
 			return m.gridLoad(v.p, v.index+1)
 		}

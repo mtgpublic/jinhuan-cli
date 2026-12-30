@@ -23,10 +23,11 @@ type reading struct {
 
 func (m *model) openPositions() {
 	dir, err := os.UserConfigDir()
-	if err != nil || m.s.account == "" {
+	if err != nil || m.s.account == "" || m.memoryOnly {
 		return
 	}
 	key := sha256.Sum256([]byte(m.site + "\x00" + m.s.account))
+	m.s.disk = &stickerDisk{dir: filepath.Join(dir, "jinhuan-cli", stickerFolder), scope: fmt.Sprintf("%x", key)}
 	p := &m.book
 	p.path = filepath.Join(dir, "jinhuan-cli", fmt.Sprintf("%x.json", key[:16]))
 	if data, e := os.ReadFile(p.path); e == nil {

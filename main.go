@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -16,7 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.12.2"
+const version = "0.13.0"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -34,6 +35,8 @@ type room struct {
 	since           int64
 }
 type model struct {
+	preload *packDownload
+	maintenance
 	player                  *player
 	bot, botManage          bool
 	siteView                *siteScreen
@@ -162,7 +165,10 @@ func (r *room) merge(list []message) {
 }
 func (m *model) Init() tea.Cmd {
 	if m.mode == "login" {
-		return m.connect()
+		return tea.Batch(m.connect(), m.checkUpdates())
+	}
+	if m.mode != "demo" {
+		return m.checkUpdates()
 	}
 	return nil
 }
@@ -455,6 +461,27 @@ func (m *model) submit() tea.Cmd {
 }
 func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := raw.(type) {
+	case releaseCheck:
+		m.checking = false
+		m.release = v.release
+		m.updateError = v.err
+		if m.autoInstall && m.release != nil {
+			return m, m.downloadUpdate()
+		}
+		m.refreshUpdatePanel()
+		return m, nil
+	case updateDownload:
+		m.finishUpdate(v)
+		return m, nil
+	case packProgress:
+		if m.preload != v.job {
+			return m, nil
+		}
+		v.job.done++
+		if !v.ok {
+			v.job.failed++
+		}
+		return m, m.nextSticker()
 	case packReady:
 		return m, m.packLoaded(v)
 	case stickerReady:
@@ -744,7 +771,20 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 	if m.mode == "start" {
+		if m.pending {
+			return nil
+		}
+		if m.page != nil {
+			return m.panelKey(k)
+		}
 		switch key {
+		case "4":
+			return m.updatesMenu()
+		case "5":
+			return m.confirmClear()
+		case "6":
+			m.memoryOnly = !m.memoryOnly
+			return nil
 		case "1", "enter":
 			m.status = ""
 			m.mode = "name"
@@ -1126,7 +1166,9 @@ func run() error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	removePrevious()
 	m := newModel(ctx, site, mode)
+	m.autoInstall = autoEnabled()
 	m.cell = detectCell()
 	_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(terminalOutput{os.Stdout}), tea.WithFilter(validWindow)).Run()
 	m.stopPlayback()
@@ -1134,8 +1176,25 @@ func run() error {
 		m.siteView.cancel()
 	}
 	if m.s != nil {
-		m.remember()
+		if !m.clearOnExit {
+			m.remember()
+		}
 		m.s.close()
+		if d := m.s.disk; d != nil {
+			d.mu.Lock()
+			d.stopped = true
+			d.mu.Unlock()
+		}
+	}
+	if m.clearOnExit {
+		dir, e := os.UserConfigDir()
+		if e != nil {
+			return e
+		}
+		if e = clearLocal(filepath.Join(dir, "jinhuan-cli")); e != nil {
+			return fmt.Errorf("清除未完成：%w", e)
+		}
+		fmt.Println("本机配置和表情缓存已清除。")
 	}
 	if errors.Is(err, context.Canceled) {
 		return nil

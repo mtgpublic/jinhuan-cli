@@ -143,6 +143,14 @@ func (s *session) loadEmoji() *emojiCatalog {
 	}
 	return c
 }
+func (m *model) myEmoji() tea.Cmd {
+	if m.emojis == nil {
+		s := m.s
+		var catalog *emojiCatalog
+		return m.work(func() error { catalog = s.catalog(false); return nil }, func() tea.Cmd { m.emojis = catalog; return m.myEmoji() })
+	}
+	return m.showPack(message{}, "我的表情", m.book.SavedEmoji)
+}
 func (m *model) emojiMenu(msg message) tea.Cmd {
 	return m.openEmoji(msg, true)
 }
@@ -151,7 +159,7 @@ func (m *model) openEmoji(msg message, home bool) tea.Cmd {
 		s := m.s
 		if s != nil {
 			var c *emojiCatalog
-			return m.work(func() error { c = s.loadEmoji(); return nil }, func() tea.Cmd { m.emojis = c; return m.openEmoji(msg, home) })
+			return m.work(func() error { c = s.catalog(false); return nil }, func() tea.Cmd { m.emojis = c; return m.openEmoji(msg, home) })
 		}
 		m.emojis = s.loadEmoji()
 	}
@@ -193,8 +201,13 @@ func (m *model) openEmoji(msg message, home bool) tea.Cmd {
 		m.page = p.back
 		return m.openEmoji(msg, false)
 	}
+	if s := m.s; s != nil {
+		p.add("刷新表情目录", func() tea.Cmd {
+			var catalog *emojiCatalog
+			return m.work(func() error { catalog = s.catalog(true); return nil }, func() tea.Cmd { m.emojis = catalog; m.page = p.back; return m.openEmoji(msg, false) })
+		})
+	}
 	if c.Partial {
-		p.add("重新加载缺失的表情包", func() tea.Cmd { m.emojis = nil; m.page = p.back; return m.openEmoji(msg, false) })
 		p.info = "部分资源未加载，可在列表末尾重试"
 	}
 	return nil
@@ -272,6 +285,15 @@ func (s *session) platformPicture(k, ext string) picture {
 	if s == nil || !platformKey.MatchString(k) {
 		return p
 	}
+	if im := s.disk.image(k); im != nil {
+		return picture{url: k, img: im}
+	}
+	p = s.fetchPlatformPicture(k, ext)
+	s.disk.storeImage(k, p.img)
+	return p
+}
+func (s *session) fetchPlatformPicture(k, ext string) picture {
+	p := picture{url: k, err: fmt.Errorf("站点未提供预览，仍可使用表情代码")}
 	pack, name, _ := strings.Cut(k, ":")
 	base := "/stickers/" + pack + "/"
 	if pack == "heartgif" || pack == "touhou" {

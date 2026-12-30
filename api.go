@@ -104,6 +104,7 @@ type history struct {
 var errAccess = errors.New("群聊访问权限已变化，请重新登录")
 
 type session struct {
+	disk    *stickerDisk
 	manage  bool
 	account string
 	native  *nativeClient

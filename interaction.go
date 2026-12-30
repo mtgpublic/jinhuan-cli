@@ -65,7 +65,10 @@ func (m *model) contextKey(key string) tea.Cmd {
 
 func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 	if m.mode == "start" && m.w >= 38 && m.h >= 10 && v.Action == tea.MouseActionPress && v.Button == tea.MouseButtonLeft {
-		x, y := v.X-max(2, (m.w-54)/2), v.Y-max(1, (m.h-15)/2)-4
+		if hit := m.hit(v.X, v.Y); hit.action != "" {
+			return m.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(hit.action)})
+		}
+		x, y := v.X-max(2, (m.w-54)/2), v.Y-max(0, (m.h-15)/2)-4
 		if x >= 0 && x < 19 && y >= 0 && y <= 4 && y%2 == 0 {
 			return m.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{rune('1' + y/2)}})
 		}
@@ -172,6 +175,14 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 			case "latest":
 				m.status = ""
 				return m.latest()
+			case "emojiPicker":
+				return m.emojiMenu(message{})
+			case "savedEmoji":
+				return m.myEmoji()
+			case "stickerList":
+				return m.stickerList()
+			case "updateClient":
+				return m.updatesMenu()
 			case "more":
 				return m.mainMenu()
 			case "send":
@@ -233,6 +244,13 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		return nil
 	}
 	if v.Button == tea.MouseButtonLeft {
+		if v.Y == 0 {
+			if hit := m.hit(v.X, v.Y); hit.action != "" {
+				m.down = hit
+				m.origin = image.Pt(v.X, v.Y)
+				return nil
+			}
+		}
 		if m.bot && v.Y == 0 && v.X < 12 {
 			return m.switchRoom(m.g, false)
 		}

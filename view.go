@@ -34,7 +34,7 @@ func screen(lines []string, w, h int) string {
 	return strings.Join(lines[:h], "\n")
 }
 func (m *model) welcome() string {
-	lines := make([]string, max(1, (m.h-15)/2))
+	lines := make([]string, max(0, (m.h-15)/2))
 	start := strings.Repeat(" ", max(2, (m.w-54)/2))
 	lines = append(lines, start+mint("尽欢")+"  "+light("JINHUAN")+"   "+muted("terminal  /  v"+version), "", start+line(strings.Repeat("─", min(52, m.w-5))), "")
 	if m.mode == "name" || m.mode == "password" {
@@ -48,7 +48,27 @@ func (m *model) welcome() string {
 	} else if m.mode == "login" {
 		lines = append(lines, start+mint("●  等待登录")+"   "+muted(m.site), "", start+"请在新打开的独立窗口登录，成功后自动进入群聊。", start+"聊天时请保持窗口打开，可以最小化。", "", start+muted("Esc 退出"))
 	} else {
-		lines = append(lines, start+active(" 1 ")+"  登录名和密码    "+muted(m.site), "", start+sky(" 2 ")+"  离线体验    "+muted("预览界面和图片，不会向群里发送消息"), "", start+sky(" 3 ")+"  独立网页登录    "+muted("使用 Edge 或 Chrome"), "", start+muted("Enter 密码登录    2 体验    3 网页登录    Q 退出"))
+		lines = append(lines, start+active(" 1 ")+"  登录名和密码    "+muted(m.site), "", start+sky(" 2 ")+"  离线体验    "+muted("预览界面和图片，不会向群里发送消息"), "", start+sky(" 3 ")+"  独立网页登录    "+muted("使用 Edge 或 Chrome"), "", start)
+		update := "4 更新"
+		if m.release != nil {
+			update = "4 " + m.release.Tag
+		}
+		if m.installing {
+			update = "4 更新中"
+		}
+		if m.installed {
+			update = "4 已更新"
+		}
+		mode := "6 不保存"
+		if m.memoryOnly {
+			mode += " ✓"
+		}
+		y := len(lines) - 1
+		for i, label := range []string{update, "5 清除数据", mode} {
+			x := ansi.StringWidth(lines[y])
+			m.targets = append(m.targets, region{image.Rect(x, y, x+ansi.StringWidth(label), y+1), target{action: fmt.Sprint(i + 4)}})
+			lines[y] += sky(label) + "  "
+		}
 	}
 	if m.status != "" {
 		lines = append(lines, "", gold(" "+simple(m.status)))
@@ -358,6 +378,9 @@ func (m *model) View() string {
 		m.hits = nil
 		return screen([]string{"请放大终端窗口（至少 38 × 10）"}, w, h)
 	}
+	if m.mode == "start" && m.page != nil {
+		return m.panelView()
+	}
 	if m.mode != "demo" && m.mode != "chat" {
 		return m.welcome()
 	}
@@ -563,6 +586,34 @@ func (m *model) header() string {
 	access := muted("   g 群聊   h 帮助 ")
 	if m.compact() || m.typing || m.zoom {
 		access = ""
+	}
+	if !m.zoom {
+		type button struct{ label, action string }
+		buttons := []button{{"表情", "emojiPicker"}, {"收藏表情", "stickerList"}}
+		if m.w < 64 {
+			buttons[1].label = "收藏"
+			title = sky("# "+simple(g.Name)) + " " + badge
+		}
+		if m.w >= 80 {
+			buttons = append(buttons, button{"我的表情", "savedEmoji"})
+		}
+		if m.installed {
+			buttons = append(buttons, button{"已更新", "updateClient"})
+		} else if m.release != nil {
+			label := "更新"
+			if m.installing {
+				label = "更新中"
+			}
+			buttons = append(buttons, button{label, "updateClient"})
+		}
+		for i := len(buttons) - 1; i >= 0; i-- {
+			item := buttons[i]
+			label := "[" + item.label + "]"
+			end := m.w - 1 - ansi.StringWidth(access)
+			x := end - ansi.StringWidth(label)
+			m.targets = append(m.targets, region{image.Rect(x, 0, end, 1), target{action: item.action}})
+			access = sky(label) + access
+		}
 	}
 	return between(title, access, m.w-1)
 }

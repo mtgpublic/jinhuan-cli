@@ -89,6 +89,8 @@ func (m *model) mainMenu() tea.Cmd {
 	p.add("切换图片遮罩   B", func() tea.Cmd { m.finish(""); return m.toggleMask() })
 	p.add("回到最新消息", func() tea.Cmd { m.finish(""); return m.latest() })
 	p.add("切换群聊", func() tea.Cmd { m.finish(""); return m.key(tea.KeyMsg{Type: tea.KeyTab}) })
+	p.add("客户端更新 · v"+version, m.updatesMenu)
+	p.add("清除本机数据并退出", m.confirmClear)
 	p.add("快捷键", func() tea.Cmd { m.finish(""); m.help = true; return nil })
 	return nil
 }

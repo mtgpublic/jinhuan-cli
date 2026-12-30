@@ -361,6 +361,15 @@ func (m *model) packView(p *panel) string {
 		lines[m.h-2] = gold(" 正在提交…")
 	}
 	lines[m.h-1] = muted(" 右键预览   A/D 翻页   P 置顶   R 重试   B 遮罩")
+	if m.s != nil && m.s.disk != nil && (m.preload != nil || slices.ContainsFunc(g.keys, platformKey.MatchString)) {
+		label := "[缓存整包]"
+		if job := m.preload; job != nil {
+			label = fmt.Sprintf("[停止缓存 %d/%d]", job.done, len(job.keys))
+		}
+		x := m.w - 1 - ansi.StringWidth(label)
+		lines[m.h-1] = fit(lines[m.h-1], x) + sky(label)
+		g.buttons = append(g.buttons, region{image.Rect(x, m.h-1, m.w-1, m.h), target{action: "cache"}})
+	}
 	m.paint(lines)
 	return screen(lines, m.w, m.h)
 }
@@ -372,6 +381,8 @@ func (m *model) packKey(key string) tea.Cmd {
 		key = strings.ToLower(key)
 	}
 	switch key {
+	case "cache":
+		return m.cachePack()
 	case "q":
 		return m.backPanel()
 	case "b":
