@@ -1,0 +1,175 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"fmt"
+	"image"
+	"image/color"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/ansi/sixel"
+)
+
+func TestResizeAndMenu(t *testing.T) {
+	m := newModel(context.Background(), defaultSite, "demo")
+	m.input.SetValue(strings.Repeat("未发的草稿🙂", 35))
+	file, err := preparePaste(dusk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.room().file = file
+	for _, c := range []cellSize{{}, {10, 20}} {
+		m.cell = c
+		for i := range 100 {
+			w, h := i*37%179, i*29%54
+			if i%10 == 0 {
+				w, h = 0, 0
+			}
+			m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+			m.menu = i%5 == 2
+			m.zoom = i%5 == 3
+			m.help = i%5 == 4
+			m.room().selected = 119448
+			m.scroll = i % 15
+			view := m.View()
+			if strings.ContainsRune(view, 0) {
+				t.Fatal("unresolved marker")
+			}
+			if w >= 38 && h >= 10 {
+				rows := strings.Split(view, "\n")
+				if len(rows) != h {
+					t.Fatal(w, h, len(rows))
+				}
+				for _, row := range rows {
+					if ansi.StringWidth(row) > w {
+						t.Fatalf("overflow %dx%d", w, h)
+					}
+				}
+			}
+		}
+	}
+	m.menu = false
+	m.zoom = false
+	m.help = false
+	m.scroll = 0
+	m.room().selected = 0
+	m.Update(tea.WindowSizeMsg{Width: 110, Height: 38})
+	m.key(tea.KeyMsg{Type: tea.KeyTab})
+	if s := m.View(); strings.Count(s, "选择群聊") != 1 || strings.Contains(s, "消息流") {
+		t.Fatal("menu should replace chat")
+	}
+	m.key(tea.KeyMsg{Type: tea.KeyDown})
+	m.key(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.room().file != nil || m.input.Value() != "" {
+		t.Fatal("draft crossed rooms")
+	}
+	m.change(0)
+	if m.room().file != file || m.input.Value() == "" {
+		t.Fatal("draft lost")
+	}
+	m.key(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.room().file != nil || m.input.Value() == "" {
+		t.Fatal("cancel must keep text")
+	}
+}
+
+func TestPasteAndSend(t *testing.T) {
+	m := newModel(context.Background(), defaultSite, "demo")
+	m.input.SetValue("配文")
+	file, err := preparePaste(dusk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Update(pasteResult{file: file})
+	if len(m.room().messages) != 4 || !strings.Contains(m.View(), "待发送图片") {
+		t.Fatal("should stage the image")
+	}
+	m.Update(m.submit()())
+	sent := m.room().messages[4]
+	if sent.Body != "配文" || len(sent.Media) != 1 || m.room().file != nil {
+		t.Fatal("image/caption not sent")
+	}
+	// A 2x1, 32-bit Windows CF_DIB with unused alpha bytes.
+	dib := make([]byte, 48)
+	for i, v := range []uint32{40, 2, 1, 0x200001} {
+		binary.LittleEndian.PutUint32(dib[4*i:], v)
+	}
+	dib[42] = 255
+	dib[45] = 255
+	png, err := dibPNG(dib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := preparePaste(png)
+	if err != nil || p.width != 2 || p.height != 1 {
+		t.Fatal("DIB conversion", err)
+	}
+	if c := color.NRGBAModel.Convert(p.thumb.img.At(0, 0)).(color.NRGBA); c.R != 255 || c.A != 255 {
+		t.Fatal("transparent screenshot", c)
+	}
+}
+func TestSixel(t *testing.T) {
+	c := capabilities("\x1b[6;20;10t\x1b[?62;4;9;22c", false)
+	if c != (cellSize{10, 20}) || capabilities("\x1b[?62;14c", false).w != 0 {
+		t.Fatal("wrong capabilities")
+	}
+	m := newModel(context.Background(), defaultSite, "demo")
+	m.cell = c
+	m.Update(tea.WindowSizeMsg{Width: 106, Height: 35})
+	view := m.View()
+	if !strings.Contains(view, "\x1bP0;1q") || strings.Contains(view, "我的群聊") {
+		t.Fatal("expected inline raster without sidebar")
+	}
+	r := m.cache["/img/demo"].hd
+	data := strings.TrimSuffix(strings.TrimPrefix(r.encoded, "\x1bP0;1q"), "\x1b\\")
+	im, err := new(sixel.Decoder).Decode(strings.NewReader(data))
+	if err != nil || im.Bounds().Size() != image.Pt(337, 180) {
+		t.Fatal(err, im.Bounds())
+	}
+	m.key(letter("t"))
+	m.View()
+	if m.cache["/img/demo"].hd.cols >= r.cols {
+		t.Fatal("compact preview not smaller")
+	}
+}
+func TestAbsoluteRows(t *testing.T) {
+	diff := []byte(ansi.CursorHomePosition + "\r名字\r\n\n正文\r\n" + ansi.CursorPosition(0, 4))
+	result := absoluteRows(diff)
+	for _, i := range []int{1, 3} {
+		if !bytes.Contains(result, []byte(fmt.Sprintf("\x1b[%d;1H\x1b[2K", i))) {
+			t.Fatal("missing cleared row", i)
+		}
+	}
+	if bytes.ContainsAny(result, "\r\n") || bytes.Contains(result, []byte("\x1b[2;1H")) {
+		t.Fatal("unexpected cursor drift")
+	}
+}
+
+func letter(s string) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)} }
+
+func TestLetterShortcuts(t *testing.T) {
+	m := newModel(context.Background(), defaultSite, "demo")
+	for _, k := range []string{"g", "2", "i", "y", "g", "v", "t", "q", "1"} {
+		m.key(letter(k))
+	}
+	if m.g != 2 || m.input.Value() != "ygvtq1" || m.zoom || m.menu || m.pasting {
+		t.Fatal("shortcut fired during input")
+	}
+	m.key(tea.KeyMsg{Type: tea.KeyEsc})
+	m.key(letter("g"))
+	m.key(letter("1"))
+	m.key(letter("v"))
+	if !m.zoom || !strings.Contains(m.View(), "#119448") {
+		t.Fatal("letter preview failed")
+	}
+	m.key(letter("v"))
+	m.key(letter("t"))
+	if m.zoom || m.size != 1 {
+		t.Fatal("size shortcut failed")
+	}
+}

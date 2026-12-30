@@ -1,0 +1,119 @@
+package main
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"image"
+	"image/png"
+	"strings"
+
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/disintegration/imaging"
+	"golang.org/x/image/bmp"
+)
+
+var noPicture = errors.New("剪贴板里没有可用图片，请先复制图片或截图")
+
+type attachment struct {
+	data          []byte
+	thumb         picture
+	width, height int
+}
+type pasteResult struct {
+	file *attachment
+	err  error
+	text bool
+}
+
+func preparePaste(data []byte) (*attachment, error) {
+	if len(data) == 0 {
+		return nil, noPicture
+	}
+	if len(data) > 20<<20 {
+		return nil, errors.New("剪贴板图片超过 20 MB")
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 50000000/cfg.Height {
+		return nil, errors.New("无法读取剪贴板图片或尺寸过大")
+	}
+	if !strings.Contains(" png jpeg gif webp ", " "+format+" ") {
+		return nil, errors.New("仅支持 PNG、JPEG、GIF 和 WebP")
+	}
+	im, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Width > 640 || cfg.Height > 640 {
+		im = imaging.Fit(im, 640, 640, imaging.Lanczos)
+	}
+	return &attachment{data: data, thumb: picture{img: im}, width: cfg.Width, height: cfg.Height}, nil
+}
+
+// CF_DIB omits the BMP file header. Restore it before decoding Windows screenshots.
+func dibPNG(dib []byte) ([]byte, error) {
+	if len(dib) < 40 {
+		return nil, noPicture
+	}
+	le := binary.LittleEndian
+	header := le.Uint32(dib)
+	if header != 40 && header != 108 && header != 124 || int(header) > len(dib) {
+		return nil, noPicture
+	}
+	colors := le.Uint32(dib[32:])
+	if colors > 256 {
+		return nil, noPicture
+	}
+	offset := header + 4*colors
+	if offset >= uint32(len(dib)) {
+		return nil, noPicture
+	}
+	var file [14]byte
+	copy(file[:], "BM")
+	le.PutUint32(file[2:], uint32(len(dib)+14))
+	le.PutUint32(file[10:], offset+14)
+	payload := append(file[:], dib...)
+	reader := func() *bytes.Reader { return bytes.NewReader(payload) }
+	cfg, err := bmp.DecodeConfig(reader())
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 50000000/cfg.Height {
+		return nil, errors.New("无法转换剪贴板位图")
+	}
+	im, err := bmp.Decode(reader())
+	if err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	if err = png.Encode(&out, im); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+func (m *model) paste(allowText bool) tea.Cmd {
+	m.pasting = true
+	m.status = "正在读取剪贴板…"
+	return func() tea.Msg {
+		b, err := clipboardImage()
+		if err != nil {
+			return pasteResult{err: err, text: allowText && errors.Is(err, noPicture)}
+		}
+		f, err := preparePaste(b)
+		return pasteResult{file: f, err: err}
+	}
+}
+func (m *model) finishPaste(v pasteResult) tea.Cmd {
+	m.pasting = false
+	m.status = ""
+	if v.text {
+		m.typing = true
+		return textinput.Paste
+	}
+	if v.err != nil {
+		m.status = v.err.Error()
+		return nil
+	}
+	m.typing = true
+	m.room().file = v.file
+	return nil
+}

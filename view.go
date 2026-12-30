@@ -28,7 +28,7 @@ func screen(lines []string, w, h int) string {
 		lines = append(lines, "")
 	}
 	for i, s := range lines {
-		lines[i] = strings.TrimRight(fit(s, w), " ")
+		lines[i] = strings.TrimRight(fit(strings.ReplaceAll(s, "\x00", ""), max(1, w-1)), " ")
 	}
 	return strings.Join(lines[:h], "\n")
 }
@@ -54,32 +54,42 @@ func (m *model) welcome() string {
 	}
 	return screen(lines, m.w, m.h)
 }
-func (m *model) groupsView(w, h int) []string {
-	lines := []string{muted("  我的群聊"), ""}
-	start := min(max(0, m.choice-(h-3)/2), max(0, len(m.groups)-h+2))
-	for j := start; j < len(m.groups) && len(lines) < h; j++ {
-		g := m.groups[j]
-		name := simple(g.Name)
-		prefix := "  "
-		if g.ID == m.g {
-			prefix = "● "
-		}
-		count := ""
-		if g.Unread > 0 {
-			count = fmt.Sprintf(" %d ", g.Unread)
-		}
-		s := between(" "+prefix+name, count, w)
-		if m.side && j == m.choice {
-			s = active(s)
-		} else if g.ID == m.g {
-			s = mint(s)
-		} else {
-			s = light(s)
-		}
-		lines = append(lines, s)
-	}
-	return lines
+func (m *model) menuPage() (int, int) {
+	limit := min(9, max(1, m.h-7))
+	start := m.choice / limit * limit
+	return start, min(limit, len(m.groups)-start)
 }
+func (m *model) groupMenu() string {
+	w, h := m.w, m.h
+	width := min(54, w-6)
+	start, count := m.menuPage()
+	margin := strings.Repeat(" ", (w-width)/2)
+	lines := make([]string, max(0, (h-count-6)/2))
+	lines = append(lines, margin+between(mint("选择群聊"), muted(fmt.Sprintf("%d / %d", m.choice+1, len(m.groups))), width), margin+line(strings.Repeat("─", width)), "")
+	for idx := start; idx < start+count; idx++ {
+		g := m.groups[idx]
+		mark := "   "
+		if idx == m.choice {
+			mark = " > "
+		}
+		state := ""
+		if g.ID == m.g {
+			state = "当前  "
+		} else if g.Unread > 0 {
+			state = fmt.Sprintf("%d 未读  ", g.Unread)
+		}
+		item := between(mark+fmt.Sprintf("%d   ", idx-start+1)+simple(g.Name), state, width)
+		if idx == m.choice {
+			item = active(item)
+		} else {
+			item = light(item)
+		}
+		lines = append(lines, margin+item)
+	}
+	lines = append(lines, "", margin+muted("数字进入   j/k 选择   b/n 翻页   g 返回"))
+	return screen(lines, w, h)
+}
+
 func (m *model) photo(pic media, w, h int) []string {
 	if pic.B != 0 {
 		return []string{muted("已模糊 · 请在网站查看")}
@@ -89,59 +99,70 @@ func (m *model) photo(pic media, w, h int) []string {
 		return []string{muted("图片 · 选中查看")}
 	}
 	if p.err != nil {
-		return []string{gold(simple(p.err.Error())), muted("F2 查看 · R 重试 · O 打开原图")}
+		return []string{gold(simple(p.err.Error())), muted("v 查看 · r 重试 · o 打开原图")}
 	}
 	if p.img == nil {
 		return []string{muted("正在读取图片…")}
 	}
+	if m.cell.w > 0 && !m.blocks {
+		return m.reserve(p, w, h)
+	}
 	return p.lines(w, h)
 }
 func (m *model) block(msg message, w, h int, selected bool) []string {
-	name := msg.User.label()
-	if msg.Mine {
-		name = "你"
+	name := simple(msg.User.label())
+	if name == "" {
+		name = "群消息"
 	}
-	author := sky(simple(name))
+	author := sky(name)
 	if msg.Mine {
 		author = mint("你")
-	} else if msg.ID%2 == 1 {
-		author = gold(simple(name))
+	} else if []rune(name)[0]%2 == 1 {
+		author = gold(name)
 	}
-	meta := muted(fmt.Sprintf("#%-6d  %s", msg.ID, time.Unix(msg.Created, 0).Local().Format("15:04:05"))) + "  " + author
+	meta := muted(fmt.Sprintf("#%-6d  %s", msg.ID, time.Unix(msg.Created, 0).Local().Format("15:04:05")))
 	prefix := "  "
 	if selected {
 		prefix = mint("> ")
 	}
-	lines := []string{prefix + meta}
+	lines := []string{prefix + meta + "   " + author, ""}
+	body := "     "
 	if msg.Deleted {
-		return append(lines, "  "+muted("消息已撤回"), "")
+		return append(lines, body+muted("消息已撤回"), "", "")
 	}
 	if msg.Reply != nil {
-		lines = append(lines, "  "+muted(fit("↳ "+simple(msg.Reply.Text), w-3)))
+		lines = append(lines, body+muted(fit("回复  "+simple(msg.Reply.Text), w-8)))
 	}
 	if msg.Body != "" {
-		for _, s := range strings.Split(ansi.Hardwrap(simple(msg.Body), w-4, true), "\n") {
-			lines = append(lines, "  "+light(s))
+		for _, s := range strings.Split(ansi.Hardwrap(simple(msg.Body), w-8, true), "\n") {
+			lines = append(lines, body+light(s))
 		}
 	}
 	if msg.Expired {
-		lines = append(lines, "  "+muted("附件已过期"))
+		lines = append(lines, body+muted("附件已过期"))
 	}
 	for _, a := range msg.Media {
 		if a.K == "f" {
-			lines = append(lines, "  "+sky("文件  ")+simple(a.N))
+			lines = append(lines, body+sky("文件  ")+simple(a.N))
 		}
 	}
 	pics := msg.pics()
 	if len(pics) > 0 {
-		for _, s := range m.photo(pics[0], min(48, w-4), min(12, max(4, (h-4)/2))) {
-			lines = append(lines, "  "+s)
+		pw, ph := m.previewBounds(w-4, h)
+		if msg.Body != "" {
+			lines = append(lines, "")
+		}
+		for _, s := range m.photo(pics[0], pw, ph) {
+			lines = append(lines, body+s)
 		}
 		if len(pics) > 1 {
-			lines = append(lines, muted(fmt.Sprintf("  %d 张图片 · F2 查看全部", len(pics))))
+			lines = append(lines, body+muted(fmt.Sprintf("%d 张图片 · v 查看全部", len(pics))))
 		}
 	}
-	return append(lines, "")
+	if len(lines) == 2 {
+		lines = append(lines, body+muted("此消息请在网页端查看"))
+	}
+	return append(lines, "", "")
 }
 func (m *model) feed(w, h int) []string {
 	r := m.room()
@@ -155,99 +176,186 @@ func (m *model) feed(w, h int) []string {
 	var lines []string
 	for i := r.current(); i >= 0 && len(lines) < h+m.scroll; i-- {
 		b := m.block(r.messages[i], w, h, i == r.current())
+		if len(lines) == 0 {
+			// Only separate consecutive messages. Keep the sender visible for long text.
+			b = b[:len(b)-2]
+			if len(b) > h {
+				end := max(h, len(b)-m.scroll)
+				return append([]string{b[0], ""}, b[end-h+2:end]...)
+			}
+		}
+		if m.scroll == 0 && len(lines)+len(b) > h {
+			break
+		}
 		lines = append(b, lines...)
 	}
 	end := max(min(h, len(lines)), len(lines)-m.scroll)
 	return lines[max(0, end-h):end]
 }
 func (m *model) View() string {
+	m.frames = nil
 	w, h := m.w, m.h
 	if w < 38 || h < 10 {
-		return "请放大终端窗口（至少 38 × 10）"
+		return screen([]string{"请放大终端窗口（至少 38 × 10）"}, w, h)
 	}
 	if m.mode != "demo" && m.mode != "chat" {
 		return m.welcome()
 	}
+	if m.menu {
+		return m.groupMenu()
+	}
 	if m.help {
-		return screen([]string{"", mint("  尽欢  /  快捷键"), "", "  Tab          群聊列表，↑↓ 选择，Enter 进入", "  ↑ ↓          选择消息，Esc 回到最新", "  PgUp PgDn    滚动长消息", "  Ctrl+R       回复选中消息", "  Ctrl+U       填入 /img 后输入本地路径", "  F2 / Ctrl+G  查看选中或最近的图片", "  ← →          切换同一消息中的图片", "  O / R        原图 / 重试（看图时）", "  Ctrl+C       退出", "", muted("  按任意键返回")}, w, h)
+		return screen([]string{"", mint("  尽欢 CLI  /  快捷键"), "",
+			"  i         输入文字，Enter 发送，Esc 回到浏览",
+			"  g         群聊菜单，数字直接进入，b/n 翻页",
+			"  j / k     选择下一条 / 上一条消息",
+			"  b / n     向上 / 向下翻阅长消息",
+			"  r         回复选中消息",
+			"  y         粘贴图片，也可用 Ctrl+V",
+			"  u         输入本地图片路径",
+			"  v         预览图片，j/k 切图，o 打开原图",
+			"  t         缩略图大小：自动 / 小 / 大",
+			"  x         取消回复、移除图片或回到最新",
+			"  l         刷新整个界面",
+			"  q         退出程序", "", muted("  按任意键返回")}, w, h)
 	}
 	r := m.room()
 	if m.zoom && r.current() >= 0 {
-		pics := r.messages[r.current()].pics()
+		msg := r.messages[r.current()]
+		pics := msg.pics()
 		if m.index < len(pics) {
-			lines := []string{mint(fmt.Sprintf("  图片  %d / %d", m.index+1, len(pics))), ""}
-			img := m.photo(pics[m.index], w-4, h-6)
-			for _, s := range img {
-				lines = append(lines, strings.Repeat(" ", max(0, (w-ansi.StringWidth(s))/2))+s)
+			return m.viewer(msg, pics)
+		}
+	}
+	rule := func(title string) string {
+		return line("── ") + muted(title) + line(" "+strings.Repeat("─", max(0, w-ansi.StringWidth(title)-6)))
+	}
+	lines := []string{m.header(), rule("消息流")}
+	var preview []string
+	if r.file != nil {
+		if h >= 17 {
+			pw, ph := m.previewBounds(w-4, h-6)
+			if m.cell.w > 0 && !m.blocks {
+				preview = m.reserve(&r.file.thumb, pw, min(5, ph))
+			} else {
+				preview = r.file.thumb.lines(pw, min(5, ph))
 			}
-			hint := "  ← → 切换   Esc 返回"
-			if m.s != nil {
-				hint += "   R 重试   O 打开原图"
-			}
-			return screen(append(lines, "", muted(hint), gold("  "+simple(m.status))), w, h)
 		}
 	}
-	gname := ""
-	for _, g := range m.groups {
-		if g.ID == m.g {
-			gname = g.Name
-		}
+	bodyH := h - 7 - len(preview)
+	feed := m.feed(w, bodyH)
+	lines = append(lines, "")
+	lines = append(lines, feed...)
+	for len(lines) < h-4-len(preview) {
+		lines = append(lines, "")
 	}
-	badge := mint("● 同步中 ")
-	if m.mode == "demo" {
-		badge = gold("● 离线演示 ")
-	} else if m.live {
-		badge = mint("● 实时 ")
-	} else if !m.lastRead.IsZero() {
-		badge = mint("● 轮询 ")
+	lines = append(lines, rule("发送消息"))
+	for _, s := range preview {
+		lines = append(lines, "   "+s)
 	}
-	rule := line(strings.Repeat("─", w))
-	lines := []string{between(" "+mint("尽欢")+muted("  /  ")+light(simple(gname)), badge, w), rule}
-	bodyH := h - 6
-	sideW := 0
-	if w >= 84 {
-		sideW = 21
+	m.paint(lines)
+	hint := " i 输入   g 群聊   j/k 选消息   v 看图   t 大小   y 贴图   u 发图   r 回复   h 帮助   q 退出"
+	if w < 92 {
+		hint = " i 输入   g 群聊   v 看图   y 贴图   h 帮助   q 退出"
 	}
-	if m.side && sideW == 0 {
-		sideW = w - 1
+	action := muted(" 浏览  ·  按 i 输入")
+	draft := " " + muted(">  写点什么…")
+	if m.input.Value() != "" {
+		draft = " " + muted(">  ") + light(simple(m.input.Value()))
 	}
-	left := m.groupsView(sideW, bodyH)
-	var right []string
-	if sideW < w-2 {
-		right = m.feed(w-sideW-1, bodyH)
+	if m.typing {
+		draft = " " + mint(">") + " " + m.input.View()
+		action = mint(" 输入") + "  " + muted("Enter 发送   Esc 返回浏览")
+		hint = " Ctrl+V 粘贴   Enter 发送   Esc 返回浏览"
 	}
-	for i := 0; i < bodyH; i++ {
-		l, b := "", ""
-		if i < len(left) {
-			l = left[i]
-		}
-		if i < len(right) {
-			b = right[i]
-		}
-		if sideW > 0 {
-			b = fit(l, sideW) + line("│") + b
-		}
-		lines = append(lines, b)
-	}
-	hint := " Tab 群聊   ↑↓ 选消息   F2 看图   Ctrl+R 回复   Ctrl+U 发图   F1 帮助   Ctrl+C 退出"
-	if w < 84 {
-		hint = " Tab 群聊   F2 看图   F1 帮助   Ctrl+C 退出"
-	}
-	if m.side {
-		hint = " ↑↓ 选择群聊   Enter 进入   Esc 取消"
-	}
-	action := muted(" Enter 发送")
-	if m.mode == "demo" {
-		action = muted(" 离线演示 · 输入仅在本机显示")
-	}
-	if r.selected != 0 {
-		action = muted(fmt.Sprintf(" 已选 #%d   Esc 回到最新", r.selected))
+	if !m.typing && r.selected != 0 {
+		action = muted(fmt.Sprintf(" 已选 #%d   x 回到最新", r.selected))
 	}
 	if r.reply != 0 {
-		action = sky(fmt.Sprintf(" 回复 #%d   Esc 取消", r.reply))
+		action = sky(fmt.Sprintf(" 回复 #%d   Enter 发送   Esc 返回浏览", r.reply))
+	}
+	if r.file != nil {
+		action = gold(fmt.Sprintf(" 待发送图片 %d×%d   Enter 发送   Esc 移除", r.file.width, r.file.height))
 	}
 	if m.status != "" {
 		action = gold(" " + simple(m.status))
 	}
-	return screen(append(lines, rule, action, " "+mint(">")+" "+m.input.View(), muted(hint)), w, h)
+	return screen(append(lines, action, draft, muted(hint)), w, h)
+}
+
+func (m *model) header() string {
+	var g group
+	for _, item := range m.groups {
+		if item.ID == m.g {
+			g = item
+			break
+		}
+	}
+	badge := mint("● 同步中")
+	if m.mode == "demo" {
+		badge = gold("● 离线演示")
+	} else if m.live {
+		badge = mint("● WS实时")
+	} else if !m.lastRead.IsZero() {
+		badge = mint("● 轮询")
+	}
+	title := " " + light("尽欢 CLI") + "  " + badge + line("  │  ") + sky("# "+simple(g.Name))
+	if g.Members > 0 {
+		title += muted(fmt.Sprintf("  在线 %d/%d", g.Online, g.Members))
+	}
+	if g.Notice != "" && m.w > 72 {
+		title += muted("  ·  公告  " + simple(g.Notice))
+	}
+	access := muted("   g 群聊   h 帮助 ")
+	if m.w < 60 || m.typing || m.zoom {
+		access = ""
+	}
+	return between(title, access, m.w-1)
+}
+
+func (m *model) viewer(msg message, pics []media) string {
+	w, h := m.w, m.h
+	pic := pics[m.index]
+	author := msg.User.label()
+	if msg.Mine {
+		author = "你"
+	}
+	caption := fmt.Sprintf(" 图片预览  [%d/%d]  ·  %s  ·  #%d ", m.index+1, len(pics), simple(author), msg.ID)
+	title := ansi.Truncate(strings.ReplaceAll(caption, "\n", " "), w-8, "…")
+	lines := []string{m.header(), line(" ╭─") + light(title) + line(strings.Repeat("─", max(0, w-5-ansi.StringWidth(title)))+"╮")}
+	body := m.photo(pic, w-10, h-7)
+	rows := h - 5
+	gap := max(0, (rows-len(body))/2)
+	for j := 0; j < rows; j++ {
+		s := ""
+		if j >= gap && j-gap < len(body) {
+			s = body[j-gap]
+		}
+		if s != "" && !strings.HasPrefix(s, "\x00") {
+			s = strings.Repeat(" ", max(0, (w-ansi.StringWidth(s))/2)) + s
+		}
+		lines = append(lines, s)
+	}
+	m.paint(lines)
+	for i := 2; i < len(lines); i++ {
+		lines[i] = line(" │") + strings.TrimPrefix(strings.TrimPrefix(fit(lines[i], w-3), " "), " ") + line("│")
+	}
+	protocol := "彩色字符"
+	if m.cell.w > 0 && !m.blocks {
+		protocol = "Sixel"
+	}
+	info := ""
+	if p := m.cache[pic.U]; p != nil && pic.B == 0 {
+		info = p.info
+	}
+	controls := "  p 切换  v 返回 "
+	if m.s != nil {
+		controls = "  p 切换  o 原图  v 返回 "
+	}
+	detail := between(" "+info, protocol+controls, w-5)
+	if m.status != "" {
+		detail = fit(" "+simple(m.status), w-5)
+	}
+	lines = append(lines, line(" │")+muted(detail)+line("│"), line(" ╰"+strings.Repeat("─", w-5)+"╯"), muted(" j/k 切图   r 重试   v 或 Esc 返回"))
+	return screen(lines, w, h)
 }

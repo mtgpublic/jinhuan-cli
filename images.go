@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
@@ -23,7 +24,13 @@ import (
 //go:embed assets/dusk.png
 var dusk []byte
 
+func imageInfo(img image.Image, format string, size int) string {
+	return fmt.Sprintf("%d×%d  ·  %s  ·  %d KB", img.Bounds().Dx(), img.Bounds().Dy(), strings.ToUpper(format), (size+1023)/1024)
+}
+
 type picture struct {
+	info          string
+	hd            *raster
 	url           string
 	img           image.Image
 	err           error
@@ -40,13 +47,15 @@ func (p *picture) lines(w, h int) []string {
 	}
 	b := p.img.Bounds()
 	scale := min(float64(w)/float64(b.Dx()), float64(h*2)/float64(b.Dy()))
-	thumb := imaging.Resize(p.img, max(1, int(float64(b.Dx())*scale)), max(1, int(float64(b.Dy())*scale)), imaging.Linear)
+	cols := max(1, int(float64(b.Dx())*scale))
+	rows := max(1, int(float64(b.Dy())*scale+1)/2)
+	thumb := imaging.Resize(p.img, cols*2, rows*2, imaging.Lanczos)
 	var lines []string
-	for y := 0; y < thumb.Bounds().Dy(); y += 2 {
+	for y := 0; y < rows*2; y += 2 {
 		var line strings.Builder
-		for x := 0; x < thumb.Bounds().Dx(); x++ {
-			a, c := thumb.NRGBAAt(x, y), thumb.NRGBAAt(x, min(y+1, thumb.Bounds().Dy()-1))
-			fmt.Fprintf(&line, "\033[38;2;%d;%d;%d;48;2;%d;%d;%dm▀", a.R, a.G, a.B, c.R, c.G, c.B)
+		for x := 0; x < cols*2; x += 2 {
+			glyph, a, c := splitCell([4]color.NRGBA{thumb.NRGBAAt(x, y), thumb.NRGBAAt(x+1, y), thumb.NRGBAAt(x, y+1), thumb.NRGBAAt(x+1, y+1)})
+			fmt.Fprintf(&line, "\033[38;2;%d;%d;%d;48;2;%d;%d;%dm%c", a.R, a.G, a.B, c.R, c.G, c.B, glyph)
 		}
 		lines = append(lines, line.String()+"\033[0m")
 	}
@@ -83,7 +92,16 @@ func loadPicture(s *session, u string) tea.Cmd {
 			b = dusk
 		} else if safeImage(u) {
 			for i := 0; i < 2; i++ {
-				p.err = s.call("image", u, nil, &b)
+				if s.native == nil {
+					var web struct {
+						Data []byte
+						Info string
+					}
+					p.err = s.call("image", u, nil, &web)
+					b, p.info = web.Data, web.Info
+				} else {
+					p.err = s.call("image", u, nil, &b)
+				}
 				if p.err == nil {
 					break
 				}
@@ -93,13 +111,16 @@ func loadPicture(s *session, u string) tea.Cmd {
 			}
 		}
 		if p.err == nil {
-			cfg, _, e := image.DecodeConfig(bytes.NewReader(b))
+			cfg, format, e := image.DecodeConfig(bytes.NewReader(b))
 			if e != nil || int64(cfg.Width)*int64(cfg.Height) > 50000000 {
 				p.err = errors.New("图片无法解码或过大，请按 O 查看原图")
 			} else {
 				p.img, _, p.err = image.Decode(bytes.NewReader(b))
-				if p.err == nil && (cfg.Width > 640 || cfg.Height > 640) {
-					p.img = imaging.Fit(p.img, 640, 640, imaging.Linear)
+				if p.err == nil && p.info == "" {
+					p.info = imageInfo(p.img, format, len(b))
+				}
+				if p.err == nil && (cfg.Width > 1280 || cfg.Height > 1280) {
+					p.img = imaging.Fit(p.img, 1280, 1280, imaging.Lanczos)
 				}
 			}
 		}

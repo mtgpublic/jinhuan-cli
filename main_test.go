@@ -28,7 +28,7 @@ func TestDemo(t *testing.T) {
 			}
 		}
 	}
-	m.key(tea.KeyMsg{Type: tea.KeyF2})
+	m.key(letter("v"))
 	if !m.zoom || !strings.Contains(m.View(), "▀") {
 		t.Fatal("zoom missing")
 	}

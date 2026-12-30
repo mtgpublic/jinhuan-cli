@@ -15,9 +15,11 @@ import (
 )
 
 type group struct {
-	ID     int
-	Name   string
-	Unread int
+	Online, Members int
+	Notice          string
+	ID              int
+	Name            string
+	Unread          int
 }
 type media struct {
 	U, K, N string

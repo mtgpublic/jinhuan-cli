@@ -64,7 +64,8 @@ async (origin, op, path, arg) => {
       const blob=await res.blob()
       if(blob.size>20*1024*1024) return {error:'图片超过 20 MB'}
       const bitmap=await createImageBitmap(blob)
-      const scale=Math.min(1,640/bitmap.width,640/bitmap.height)
+      const scale=Math.min(1,1280/bitmap.width,1280/bitmap.height)
+      const info=bitmap.width+'×'+bitmap.height+'  ·  '+blob.type.split('/').pop().toUpperCase()+'  ·  '+Math.ceil(blob.size/1024)+' KB'
       const canvas=document.createElement('canvas')
       canvas.width=Math.max(1,Math.round(bitmap.width*scale))
       canvas.height=Math.max(1,Math.round(bitmap.height*scale))
@@ -73,7 +74,7 @@ async (origin, op, path, arg) => {
       ctx.fillRect(0,0,canvas.width,canvas.height)
       ctx.drawImage(bitmap,0,0,canvas.width,canvas.height)
       bitmap.close()
-      return ok(canvas.toDataURL('image/png').split(',')[1])
+      return ok({data:canvas.toDataURL('image/png').split(',')[1],info})
     }
     return ok(await res.json())
   } catch { return {error:op==='image'?'图片无法读取或格式不支持':'请求未完成，请检查网络与登录状态'} }

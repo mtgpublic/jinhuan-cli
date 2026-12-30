@@ -18,10 +18,11 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
+	file            *attachment
 	messages        []message
 	draft           string
 	reply, selected int
@@ -29,6 +30,11 @@ type room struct {
 	since           int64
 }
 type model struct {
+	typing, blocks                           bool
+	pasting                                  bool
+	cell                                     cellSize
+	frames                                   []*raster
+	size                                     int
 	loginName                                string
 	ctx                                      context.Context
 	site                                     string
@@ -39,7 +45,7 @@ type model struct {
 	g, choice, w, h                          int
 	input                                    textinput.Model
 	status                                   string
-	side, zoom, help, sending, loading, live bool
+	menu, zoom, help, sending, loading, live bool
 	index, scroll, serial                    int
 	cache                                    map[string]*picture
 	active                                   int
@@ -58,9 +64,10 @@ type update struct {
 	err                           error
 }
 type posted struct {
-	m   message
-	err error
-	img image.Image
+	m    message
+	err  error
+	img  image.Image
+	info string
 }
 type notice string
 
@@ -93,16 +100,16 @@ func newModel(ctx context.Context, site, mode string) *model {
 }
 func (m *model) demo() {
 	m.mode = "demo"
-	m.groups = []group{{1, "迷友", 0}, {2, "摄影小组", 3}, {3, "夜猫子", 0}}
+	m.groups = []group{{ID: 1, Name: "迷友", Online: 23, Members: 43, Notice: "周末摄影分享，来晒一张你拍的日落吧。"}, {ID: 2, Name: "摄影小组", Unread: 3}, {ID: 3, Name: "夜猫子"}}
 	m.g = 1
 	m.rooms[1] = &room{messages: []message{
 		{ID: 119446, Created: time.Now().Add(-5 * time.Minute).Unix(), User: user{Name: "白茶"}, Body: "刚下班，今天的晚霞好漂亮。"},
-		{ID: 119447, Created: time.Now().Add(-3 * time.Minute).Unix(), User: user{Name: "小屿"}, Body: "分享一张湖边的日落", Media: []media{{U: "/img/demo"}}},
-		{ID: 119448, Created: time.Now().Add(-time.Minute).Unix(), User: user{Name: "空山"}, Body: "帆船刚好经过，像一张明信片。"},
+		{ID: 119447, Created: time.Now().Add(-3 * time.Minute).Unix(), User: user{Name: "空山"}, Body: "湖边的日落是不是特别好看？"},
+		{ID: 119448, Created: time.Now().Add(-time.Minute).Unix(), User: user{Name: "小屿"}, Body: "分享一张刚画好的湖边日落。", Media: []media{{U: "/img/demo"}}},
 		{ID: 119449, Created: time.Now().Unix(), User: user{Name: "你"}, Body: "这张我想留着做壁纸！", Mine: true},
 	}}
 	img, _, _ := image.Decode(bytes.NewReader(dusk))
-	m.cache["/img/demo"] = &picture{img: img, url: "/img/demo"}
+	m.cache["/img/demo"] = &picture{img: img, url: "/img/demo", info: imageInfo(img, "png", len(dusk))}
 }
 func (m *model) room() *room {
 	if m.rooms[m.g] == nil {
@@ -213,7 +220,7 @@ func (m *model) images() tea.Cmd {
 			}
 		}
 	}
-	if len(m.cache) > 64 && m.s != nil {
+	if len(m.cache) > 20 && m.s != nil {
 		for u := range m.cache {
 			if !keep[u] {
 				delete(m.cache, u)
@@ -234,7 +241,8 @@ func (m *model) images() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 func (m *model) change(i int) tea.Cmd {
-	m.side = false
+	m.menu = false
+	m.typing = false
 	if m.g == m.groups[i].ID {
 		return nil
 	}
@@ -259,7 +267,8 @@ func (m *model) change(i int) tea.Cmd {
 }
 func (m *model) submit() tea.Cmd {
 	text := strings.TrimSpace(m.input.Value())
-	if text == "" || m.sending {
+	draftFile := m.room().file
+	if (text == "" && draftFile == nil) || m.sending || m.pasting {
 		return nil
 	}
 	if text == "/quit" {
@@ -272,6 +281,10 @@ func (m *model) submit() tea.Cmd {
 	}
 	var path string
 	if text == "/img" || strings.HasPrefix(text, "/img ") {
+		if draftFile != nil {
+			m.status = "请先按 Esc 移除已粘贴的图片"
+			return nil
+		}
 		path = strings.Trim(strings.TrimSpace(strings.TrimPrefix(text, "/img")), "\"'")
 		if path == "" {
 			m.status = "请在 /img 后填写图片路径"
@@ -293,6 +306,9 @@ func (m *model) submit() tea.Cmd {
 	}
 	return func() tea.Msg {
 		var file []byte
+		if draftFile != nil {
+			file = draftFile.data
+		}
 		var e error
 		if path != "" {
 			file, e = localFile(path)
@@ -310,18 +326,23 @@ func (m *model) submit() tea.Cmd {
 			img, _, e = image.Decode(bytes.NewReader(file))
 			msg.Media = []media{{U: fmt.Sprintf("/img/demo-%d-%d", g, id)}}
 		}
-		return posted{m: msg, err: e, img: img}
+		var info string
+		if img != nil {
+			_, format, _ := image.DecodeConfig(bytes.NewReader(file))
+			info = imageInfo(img, format, len(file))
+		}
+		return posted{m: msg, err: e, img: img, info: info}
 	}
 }
 func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := raw.(type) {
 	case tea.WindowSizeMsg:
-		m.w = v.Width
-		m.h = v.Height
+		m.w, m.h = windowBounds(v.Width, v.Height)
 		m.input.Width = max(8, m.w-7)
 		if m.mode == "name" || m.mode == "password" {
-			m.input.Width = min(36, m.w-8)
+			m.input.Width = max(1, min(36, m.w-8))
 		}
+		m.input.SetCursor(m.input.Position())
 	case connected:
 		if v.err != nil {
 			m.mode = "start"
@@ -400,6 +421,8 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.images()
 	case notice:
 		m.status = string(v)
+	case pasteResult:
+		return m, m.finishPaste(v)
 	case posted:
 		m.sending = false
 		if v.err != nil {
@@ -407,11 +430,13 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if v.img != nil {
-			m.cache[v.m.Media[0].U] = &picture{img: v.img}
+			m.cache[v.m.Media[0].U] = &picture{img: v.img, info: v.info}
 		}
 		m.room().merge([]message{v.m})
 		m.room().selected = 0
 		m.room().reply = 0
+		m.room().file = nil
+		m.typing = false
 		m.scroll = 0
 		m.index = 0
 		m.input.Reset()
@@ -481,7 +506,7 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			m.status = ""
 			m.mode = "name"
 			m.input.Placeholder = "输入尽欢登录名"
-			m.input.Width = min(36, m.w-8)
+			m.input.Width = max(1, min(36, m.w-8))
 		case "3":
 			return m.connect()
 		case "2", "d":
@@ -496,31 +521,39 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		m.help = false
 		return nil
 	}
-	if key == "f1" {
-		m.help = true
-		return nil
-	}
-	if m.sending {
+	if m.sending || m.pasting {
 		return nil
 	}
 	m.status = ""
 	r := m.room()
-	if m.side {
+	if m.menu {
+		start, count := m.menuPage()
+		if len(key) == 1 && key[0] >= '1' && key[0] <= '9' {
+			n := int(key[0] - '1')
+			if n < count {
+				return m.change(start + n)
+			}
+			return nil
+		}
 		switch key {
-		case "up":
+		case "k", "up":
 			m.choice = max(0, m.choice-1)
-		case "down":
+		case "j", "down":
 			m.choice = min(len(m.groups)-1, m.choice+1)
+		case "n", "right":
+			m.choice = min(len(m.groups)-1, start+count)
+		case "b", "left":
+			m.choice = max(0, start-1)
 		case "enter":
 			return m.change(m.choice)
-		case "esc", "tab":
-			m.side = false
+		case "g", "q", "esc", "tab":
+			m.menu = false
 		}
 		return nil
 	}
 	i := r.current()
 	if m.zoom {
-		if key == "esc" || key == "enter" || key == "ctrl+g" {
+		if key == "esc" || key == "v" || key == "q" || key == "enter" || key == "ctrl+g" {
 			m.zoom = false
 			m.index = 0
 			return m.images()
@@ -532,9 +565,15 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		pics := r.messages[i].pics()
 		m.index = min(m.index, len(pics)-1)
 		switch key {
-		case "left":
+		case "p":
+			if m.cell.w > 0 {
+				m.blocks = !m.blocks
+			} else {
+				m.status = "终端未报告 Sixel 支持，可用 o 打开原图"
+			}
+		case "k", "left":
 			m.index = max(0, m.index-1)
-		case "right":
+		case "j", "right":
 			m.index = min(len(pics)-1, m.index+1)
 		case "r":
 			u := pics[m.index].U
@@ -555,9 +594,55 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		}
 		return m.images()
 	}
+	if !m.typing && !k.Paste {
+		switch key {
+		case "h", "?":
+			m.help = true
+			return nil
+		case "t":
+			m.size = (m.size + 1) % 3
+			m.status = "预览大小 · " + []string{"自动", "小", "大"}[m.size]
+			m.scroll = 0
+			return nil
+		case "i":
+			m.typing = true
+			return nil
+		case "g":
+			key = "tab"
+		case "j":
+			key = "down"
+		case "k":
+			key = "up"
+		case "b":
+			key = "pgup"
+		case "n":
+			key = "pgdown"
+		case "v":
+			key = "ctrl+g"
+		case "r":
+			key = "ctrl+r"
+		case "y":
+			return m.paste(false)
+		case "u":
+			key = "ctrl+u"
+		case "l":
+			return tea.ClearScreen
+		case "q":
+			return tea.Quit
+		case "x":
+			key = "esc"
+		case "enter":
+			m.typing = true
+			return nil
+		}
+	}
 	switch key {
+	case "ctrl+v":
+		return m.paste(true)
+	case "ctrl+l":
+		return tea.ClearScreen
 	case "tab":
-		m.side = true
+		m.menu = true
 		for j, g := range m.groups {
 			if g.ID == m.g {
 				m.choice = j
@@ -565,6 +650,16 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		}
 		return nil
 	case "esc":
+		wasTyping := m.typing
+		m.typing = false
+		if r.file != nil {
+			r.file = nil
+			m.status = "已移除待发送图片"
+			return nil
+		}
+		if wasTyping {
+			return nil
+		}
 		r.reply = 0
 		r.selected = 0
 		m.index = 0
@@ -600,9 +695,10 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 	case "ctrl+r":
 		if i >= 0 && !r.messages[i].Deleted {
 			r.reply = r.messages[i].ID
+			m.typing = true
 		}
 		return nil
-	case "ctrl+g", "f2":
+	case "ctrl+g":
 		for ; i >= 0; i-- {
 			pics := r.messages[i].pics()
 			if len(pics) > 0 {
@@ -621,6 +717,7 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		return nil
 	case "ctrl+u":
 		if m.input.Value() == "" {
+			m.typing = true
 			m.input.SetValue("/img ")
 			m.input.CursorEnd()
 		} else {
@@ -629,6 +726,9 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		return nil
 	case "enter":
 		return m.submit()
+	}
+	if k.Type == tea.KeyRunes || k.Type == tea.KeySpace {
+		m.typing = true
 	}
 	if k.Type == tea.KeyRunes {
 		k.Runes = []rune(simple(string(k.Runes)))
@@ -666,7 +766,8 @@ func run() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	m := newModel(ctx, site, mode)
-	_, err = tea.NewProgram(m, tea.WithAltScreen()).Run()
+	m.cell = detectCell()
+	_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithOutput(terminalOutput{os.Stdout}), tea.WithFilter(validWindow)).Run()
 	if m.s != nil {
 		m.s.close()
 	}
