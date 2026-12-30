@@ -46,6 +46,7 @@ type boost struct {
 	Mine           bool
 }
 type message struct {
+	ViewOnly     bool `json:"autumn_view_only"`
 	BotSpace     bool `json:"bot_space"`
 	fixedCaption bool
 	Version      string

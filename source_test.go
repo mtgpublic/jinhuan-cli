@@ -36,6 +36,22 @@ func TestTerminalSite(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer c.s.call("DELETE", fmt.Sprintf("/api/chat/favorites/%d", original.ID), nil, nil)
+	var fileID, stickerID int
+	if os.Getenv("JH_TEST_PEER_SITE") == site {
+		image, err := c.s.post(8, "收藏点击测试", 0, dusk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stickerID = image.ID
+		if e := c.s.call("POST", msgPath(stickerID)+"/sticker", dict{"index": 0}, nil); e != nil {
+			t.Fatal(e)
+		}
+		file, err := c.s.postFile(8, "", 0, []byte("group download test"), "下载测试.txt", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fileID = file.ID
+	}
 	m := newModel(ctx, site, "chat")
 	m.g = 8
 	m.groups = c.groups
@@ -52,7 +68,14 @@ func TestTerminalSite(t *testing.T) {
 		if result.err != nil {
 			t.Fatal(result.err)
 		}
-		m.Update(result)
+		_, next := m.Update(result)
+		if result.downloadNotice != "" && next != nil {
+			v := next().(pageFrame)
+			if v.err != nil {
+				t.Fatal(v.err)
+			}
+			m.Update(v)
+		}
 	}
 	frame(m.key(letter("w")))
 	p := m.siteView
@@ -110,6 +133,22 @@ func TestTerminalSite(t *testing.T) {
 	click(".cm-more-btn")
 	wait("document.querySelector('.cm-more.open')")
 	frame(m.siteKey(tea.KeyMsg{Type: tea.KeyEsc}))
+	modalClick := func(accept bool) {
+		t.Helper()
+		if p.modal == nil {
+			t.Fatal("expected terminal dialog")
+		}
+		x := 3
+		if accept {
+			x = 13
+		}
+		for _, a := range []tea.MouseAction{tea.MouseActionPress, tea.MouseActionRelease} {
+			_, cmd := m.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: a, X: x, Y: m.h - 2})
+			if cmd != nil {
+				frame(cmd)
+			}
+		}
+	}
 	click("[data-embed-action=search]")
 	wait("document.querySelector('.cms-list')")
 	click("[aria-label=关闭搜索]")
@@ -139,6 +178,32 @@ func TestTerminalSite(t *testing.T) {
 	wait("!document.querySelector('.cm-compose .rich-input').value")
 	click(".cm-compose [title=表情]")
 	wait("document.querySelector('.pop-stk')")
+	if stickerID != 0 {
+		click(".eb-tab[data-tab='p:💗']")
+		for _, accept := range []bool{false, true} {
+			button = tea.MouseButtonRight
+			click(".eb-favorite")
+			button = tea.MouseButtonLeft
+			panelContains(t, m, "移除这个自己添加的表情")
+			modalClick(accept)
+			if accept {
+				wait("!document.querySelector('.eb-favorite')")
+			}
+			var out struct{ Items []sticker }
+			if err := c.s.call("GET", "/api/chat/stickers", nil, &out); err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, item := range out.Items {
+				if item.ID == stickerID {
+					found = true
+				}
+			}
+			if found == accept {
+				t.Fatal("wrong sticker removal result", accept)
+			}
+		}
+	}
 	frame(m.siteKey(tea.KeyMsg{Type: tea.KeyEsc}))
 	click(".cm-compose [title=发红包]")
 	wait("document.querySelector('.rpk-dialog')")
@@ -161,6 +226,28 @@ func TestTerminalSite(t *testing.T) {
 	if eval("String(!!document.querySelector('.cm-fab-down:not([hidden])')?.getClientRects().length)") == "true" {
 		click(".cm-fab-down")
 		wait("!document.querySelector('.cm-fab-down:not([hidden]):not(.back)')")
+	}
+	if fileID != 0 {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		sel := fmt.Sprintf("#msg-%d .cm-file", fileID)
+		click(sel)
+		panelContains(t, m, "下载测试.txt")
+		modalClick(false)
+		if _, err := os.Stat(filepath.Join(home, "Downloads")); !os.IsNotExist(err) {
+			t.Fatal("download after cancel")
+		}
+		click(sel)
+		modalClick(true)
+		files, _ := filepath.Glob(filepath.Join(home, "Downloads", "*.txt"))
+		if len(files) != 1 {
+			t.Fatal(p.notice)
+		}
+		b, err := os.ReadFile(files[0])
+		if err != nil || string(b) != "group download test" {
+			t.Fatal("bad file", err)
+		}
 	}
 	click(".cm-compose [contenteditable=true]")
 	body := fmt.Sprintf("点击测试%d", time.Now().UnixNano())
@@ -209,8 +296,19 @@ func TestTerminalSite(t *testing.T) {
 	if p.picker == nil {
 		t.Fatal("no file picker")
 	}
-	m.siteKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(path), Paste: true})
-	frame(m.siteKey(tea.KeyMsg{Type: tea.KeyEnter}))
+	pick2 := filepath.Join(t.TempDir(), "第二张 图片.png")
+	if err := os.WriteFile(pick2, moon, 0600); err != nil {
+		t.Fatal(err)
+	}
+	m.siteKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(path + "\n" + pick2), Paste: true})
+	panelContains(t, m, "[上传]")
+	for _, a := range []tea.MouseAction{tea.MouseActionPress, tea.MouseActionRelease} {
+		_, cmd := m.Update(tea.MouseMsg{Action: a, Button: tea.MouseButtonLeft, X: 20, Y: 0})
+		if cmd != nil {
+			frame(cmd)
+		}
+	}
+	wait("document.querySelectorAll('.cm-compose .tray-it').length===2")
 	wait("document.querySelector('.cm-compose .tray:not([hidden])')")
 	_, cmd := m.Update(tea.WindowSizeMsg{Width: 109, Height: 36})
 	frame(cmd)

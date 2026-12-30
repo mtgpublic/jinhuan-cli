@@ -3,8 +3,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
 	"io"
 	"os"
 	"os/exec"
@@ -57,4 +59,31 @@ func clipCommand(ctx context.Context, name string, args ...string) ([]byte, erro
 		return nil, noPicture
 	}
 	return b, nil
+}
+
+func writeClipboardImage(_ image.Image, png []byte) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	write := func(name string, args ...string) bool {
+		cmd := exec.CommandContext(ctx, name, args...)
+		cmd.Stdin = bytes.NewReader(png)
+		return cmd.Run() == nil
+	}
+	if runtime.GOOS == "darwin" {
+		if write("osascript", "-l", "JavaScript", "-e", `ObjC.import('AppKit')
+const data=$.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile
+const board=$.NSPasteboard.generalPasteboard
+board.clearContents
+if (!board.setDataForType(data,$.NSPasteboardTypePNG)) throw Error('copy failed')`) {
+			return nil
+		}
+	} else {
+		if os.Getenv("WAYLAND_DISPLAY") != "" && write("wl-copy", "--type", "image/png") {
+			return nil
+		}
+		if write("xclip", "-selection", "clipboard", "-t", "image/png", "-i") {
+			return nil
+		}
+	}
+	return errors.New("无法写入系统图片剪贴板，请使用保存图片")
 }

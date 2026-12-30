@@ -68,10 +68,18 @@ func (m *model) messageMenu(msg message, index int) tea.Cmd {
 			p.add("重新遮罩这张图", func() tea.Cmd { delete(m.shown, target{id, index, "photo"}); m.finish(""); return tea.ClearScreen })
 		}
 		p.add("查看"+pic.kindLabel(), func() tea.Cmd { m.finish(""); return m.openPhoto(id, index) })
-		if pic.B == 0 && pic.K != "v" && !pic.video() {
+		if !msg.ViewOnly && pic.B == 0 && pic.K != "v" && !pic.video() {
+			label := "复制原图"
+			if pic.animated() {
+				label = "复制图片（静态）"
+			}
+			if safeImage(pic.O) {
+				label = "复制当前图片（已打码）"
+			}
+			p.add(label, func() tea.Cmd { return m.copyImage(msg, index, false) })
 			p.add(fmt.Sprintf("添加表情 · 第 %d 张", index+1), func() tea.Cmd { return m.addSticker(id, index, pic.U) })
 		}
-		if pic.B == 0 {
+		if pic.B == 0 && !msg.ViewOnly {
 			p.add("复制图片链接", func() tea.Cmd { return m.copyText(m.site + pic.U) })
 			if m.s != nil {
 				if pic.video() {

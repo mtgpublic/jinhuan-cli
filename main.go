@@ -18,7 +18,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.10.0"
+const version = "0.11.0"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -483,6 +483,10 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		m.input.SetCursor(m.input.Position())
 		if m.siteView != nil {
 			m.siteView.cols, m.siteView.rows = 0, 0
+			m.siteView.pickerDown = 0
+			if d := m.siteView.modal; d != nil {
+				d.down = 0
+			}
 			return m, m.siteInput()
 		}
 	case connected:
@@ -822,7 +826,12 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 				key = "t"
 			}
 			return m.playControl(key)
+		case "c":
+			return m.copyImage(r.messages[i], m.index, m.rawPhoto)
 		case "y":
+			if r.messages[i].ViewOnly {
+				return m.report(fmt.Errorf("仅可查看此图片"))
+			}
 			pic := pics[m.index]
 			if m.s == nil || m.covered(r.messages[i].ID, m.index) {
 				m.status = "请先揭开附件"
@@ -838,7 +847,7 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			return m.download(u, "")
 		case "s":
 			pic := pics[m.index]
-			if pic.B != 0 || pic.K == "v" || pic.video() {
+			if r.messages[i].ViewOnly || pic.B != 0 || pic.K == "v" || pic.video() {
 				m.status = "该图片无法添加表情"
 				return nil
 			}
@@ -877,6 +886,9 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 				delete(m.cache, u)
 			}
 		case "o":
+			if r.messages[i].ViewOnly {
+				return m.report(fmt.Errorf("仅可查看此图片"))
+			}
 			if m.covered(r.messages[i].ID, m.index) {
 				m.status = "请先揭开图片"
 				return nil

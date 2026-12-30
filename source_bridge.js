@@ -1,7 +1,52 @@
 // The headless browser cannot display a native file picker in the terminal.
 // Keep the input element in this document. Only the terminal can supply a file.
 ((origin, mask, guide) => {
-  if (window !== window.top || location.origin !== origin) return
+  if (location.origin !== origin) return
+  // Native select popups are drawn outside the captured browser surface.
+  // Render the same choices in this document, including same-origin game frames.
+  window.addEventListener('mousedown', e => {
+    const el = e.composedPath()[0]
+    if (e.button !== 0 || !(el instanceof HTMLSelectElement) || el.multiple || el.size > 1 || el.matches(':disabled')) return
+    e.preventDefault()
+    const box = document.createElement('dialog')
+    box.className = 'jh-options'
+    box.style.cssText = 'margin:auto;padding:10px;max-height:85vh;max-width:90vw;min-width:min(240px,80vw);overflow:auto;background:#102029;color:#fff;border:1px solid #6dcfc1;border-radius:8px'
+    const append = (label, run) => {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.style.cssText = 'display:block;width:100%;min-height:40px;height:auto;font:16px sans-serif;padding:8px;text-align:left;color:inherit;background:transparent;border:0'
+      b.textContent = label
+      b.onclick = run
+      box.append(b)
+      return b
+    }
+    append('取消', () => box.close())
+    for (const option of el.options) {
+      if (option.hidden || option.parentElement.hidden) continue
+      const b = append((option.selected ? '✓  ' : '    ') + option.label, () => {
+        box.close()
+        if (!el.isConnected || option.closest('select') !== el || option.matches(':disabled') || option.selected) return
+        el.selectedIndex = option.index
+        el.dispatchEvent(new Event('input', {bubbles:true, composed:true}))
+        el.dispatchEvent(new Event('change', {bubbles:true}))
+      })
+      b.dataset.index = option.index
+      b.disabled = option.matches(':disabled')
+      if (b.disabled) b.style.opacity = '0.4'
+      if (option.selected) { b.style.background = '#215665'; b.autofocus = true }
+    }
+    box.onclose = () => { box.remove(); if (el.isConnected) el.focus({preventScroll:true}) }
+    box.onkeydown = event => {
+      if (!['ArrowUp','ArrowDown'].includes(event.key)) return
+      event.preventDefault()
+      event.stopPropagation()
+      const buttons = [...box.querySelectorAll('button:enabled')]
+      buttons.at((buttons.indexOf(document.activeElement)+(event.key==='ArrowDown'?1:-1)) % buttons.length)?.focus()
+    }
+    document.body.append(box)
+    box.showModal()
+  }, true)
+  if (window !== window.top) return
   if (!sessionStorage.jhStarted) {
     if (mask) localStorage.setItem('blur', 'all')
     if (guide) localStorage.setItem('guideDone', '1')
@@ -95,6 +140,46 @@
     btn.textContent = '请按 Ctrl+G 后用 F'
     btn.disabled = true
   }, true)
+  // The headless browser has no visible download shelf. Retain blob exports
+  // before their URL is revoked. Fetch server files only after confirmation.
+  let download
+  window.addEventListener('click', e => {
+    const a = e.target.closest?.('a[download]')
+    if (!a || e.defaultPrevented) return
+    e.preventDefault()
+    if (download) return
+    const url = new URL(a.href)
+    if (url.origin !== origin || (url.protocol !== 'blob:' && !['http:', 'https:'].includes(url.protocol))) return
+    const get = () => request(url.href, {redirect:'error',signal:AbortSignal.timeout(30000)})
+    const held = url.protocol === 'blob:' ? get().catch(() => null) : null
+    const name = a.download || url.pathname.split('/').pop() || '附件'
+    download = {id:crypto.randomUUID(),name,get,held}
+  }, true)
+  window.jhDownload = async (id, save) => {
+    const item = download
+    if (!item || item.id !== id) return null
+    download = null
+    if (!save) return null
+    const response = await (item.held || item.get())
+    const limit = 20 * 1024 * 1024
+    if (!response?.ok || Number(response.headers.get('content-length')) > limit) return null
+    const reader = response.body.getReader()
+    const chunks = []
+    let size = 0
+    while (true) {
+      const {done,value} = await reader.read()
+      if (done) break
+      size += value.length
+      if (size > limit) { await reader.cancel(); return null }
+      chunks.push(value)
+    }
+    return new Promise((resolve,reject) => {
+      const r = new FileReader()
+      r.onload = () => resolve({data:r.result.split(',')[1]})
+      r.onerror = reject
+      r.readAsDataURL(new Blob(chunks))
+    })
+  }
   let picker
   function guard(e) {
     const el = e.target.closest('.bs-compose,.cm-compose')?.querySelector('.rich-input,.bs-input')
@@ -120,15 +205,14 @@
     window.jhFavorite = 0
     const blocked = !!window.jhBlocked
     window.jhBlocked = false
-    return {favorite, picker: !!picker?.isConnected, mask: localStorage.getItem('blur') === 'all',
+    return {download:download && {id:download.id,name:download.name}, favorite, picker: !!picker?.isConnected, mask: localStorage.getItem('blur') === 'all',
       guide: !!localStorage.getItem('guideDone'), blocked, group: Number(location.pathname.match(/^\/chat\/(\d+)/)?.[1] || 0)}
   }
-  window.jhChoose = file => {
+  window.jhChoose = dt => {
     const el = picker
+    if (!dt) { picker = null; return false }
+    if (!el?.isConnected || !dt.files.length || (!el.multiple && dt.files.length > 1)) return false
     picker = null
-    if (!el?.isConnected || !file) return false
-    const dt = new DataTransfer()
-    dt.items.add(file)
     el.files = dt.files
     el.dispatchEvent(new Event('change', {bubbles: true}))
     return true

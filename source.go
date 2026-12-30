@@ -9,10 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -32,10 +30,14 @@ import (
 var sourceBridge string
 
 type pageState struct {
+	Download                     *siteDownload
 	Picker, Mask, Guide, Blocked bool
 	Group, Favorite              int
 }
 type siteScreen struct {
+	pickerDown   int
+	dialogs      chan page.EventJavascriptDialogOpening
+	modal        *siteModal
 	picker       *textinput.Model
 	group        int
 	ctx          context.Context
@@ -55,11 +57,13 @@ type siteScreen struct {
 	notice       string
 }
 type pageFrame struct {
-	state  *pageState
-	screen *siteScreen
-	pic    *picture
-	err    error
-	w, h   int
+	downloadNotice string
+	modal          *siteModal
+	state          *pageState
+	screen         *siteScreen
+	pic            *picture
+	err            error
+	w, h           int
 }
 type pageTick struct {
 	screen     *siteScreen
@@ -68,8 +72,16 @@ type pageTick struct {
 
 func (s *session) newScreen() *siteScreen {
 	parent, stop := cd.NewExecAllocator(s.ctx, cd.NoFirstRun, cd.NoDefaultBrowserCheck, cd.Flag("disable-sync", true), cd.Headless)
-	ctx, cancel := cd.NewContext(parent, cd.WithErrorf(func(string, ...any) {}))
-	return &siteScreen{ctx: ctx, cancel: func() { cancel(); stop() }}
+	dialogs := make(chan page.EventJavascriptDialogOpening, 1)
+	ctx, cancel := cd.NewContext(parent, cd.WithErrorf(func(string, ...any) {}), cd.WithListener(func(ev any) {
+		if dialog, ok := ev.(*page.EventJavascriptDialogOpening); ok {
+			select {
+			case dialogs <- *dialog:
+			default:
+			}
+		}
+	}))
+	return &siteScreen{dialogs: dialogs, ctx: ctx, cancel: func() { cancel(); stop() }}
 }
 func (s *session) siteStart(g int, mask, guide bool) []cd.Action[cd.Void] {
 	var steps []cd.Action[cd.Void]
@@ -145,7 +157,7 @@ func (m *model) siteInput(actions ...cd.Action[cd.Void]) tea.Cmd {
 		return nil
 	}
 	p.queue = append(p.queue, actions...)
-	if p.busy || m.hidden {
+	if p.busy || m.hidden || p.modal != nil {
 		return nil
 	}
 	w, h := m.siteSize()
@@ -163,38 +175,47 @@ func (m *model) siteInput(actions ...cd.Action[cd.Void]) tea.Cmd {
 	prev := p.shot
 	cell, cols, rows := m.cell, m.w-1, m.h-1
 	return func() tea.Msg {
-		result := pageFrame{screen: p, w: w, h: h}
-		ctx := p.ctx
-		if ready {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, 8*time.Second)
-			defer cancel()
-		}
-		if len(steps) > 0 {
-			if e := cd.Do(ctx, steps...); e != nil {
-				result.err = e
-				return result
+		if !ready {
+			if err := cd.Do(p.ctx); err != nil {
+				return pageFrame{screen: p, err: err}
 			}
 		}
-		result.state, _ = cd.Run(ctx, cd.Evaluate[*pageState](`window.jhState?.() || null`))
-		data, e := cd.Run(ctx, cd.CaptureScreenshot())
-		if e != nil {
-			result.err = e
-			return result
+		ctx, cancel := context.WithCancel(p.ctx)
+		task := &siteTask{result: make(chan pageFrame, 1), cancel: cancel, timeout: 8 * time.Second}
+		if !ready {
+			task.timeout = 45 * time.Second
 		}
-		if prev != nil && bytes.Equal(data, prev.frame) {
-			result.pic = prev
-			return result
-		}
-		im, _, e := image.Decode(bytes.NewReader(data))
-		result.err = e
-		if e == nil {
-			result.pic = &picture{img: im, frame: data}
-			// Quantize on the command worker to keep keyboard and mouse input responsive.
-			raster := result.pic.prepare(max(1, cols), max(1, rows), cell)
-			raster.encode(0, raster.pixels.Bounds().Dy())
-		}
-		return result
+		go func() {
+			task.result <- func() pageFrame {
+				result := pageFrame{screen: p, w: w, h: h}
+				if len(steps) > 0 {
+					if e := cd.Do(ctx, steps...); e != nil {
+						result.err = e
+						return result
+					}
+				}
+				result.state, _ = cd.Run(ctx, cd.Evaluate[*pageState](`window.jhState?.() || null`))
+				data, e := cd.Run(ctx, cd.CaptureScreenshot())
+				if e != nil {
+					result.err = e
+					return result
+				}
+				if prev != nil && bytes.Equal(data, prev.frame) {
+					result.pic = prev
+					return result
+				}
+				im, _, e := image.Decode(bytes.NewReader(data))
+				result.err = e
+				if e == nil {
+					result.pic = &picture{img: im, frame: data}
+					// Quantize on the command worker to keep keyboard and mouse input responsive.
+					raster := result.pic.prepare(max(1, cols), max(1, rows), cell)
+					raster.encode(0, raster.pixels.Bounds().Dy())
+				}
+				return result
+			}()
+		}()
+		return p.waitSiteTask(task)
 	}
 }
 func (m *model) frameReady(f pageFrame) tea.Cmd {
@@ -203,10 +224,21 @@ func (m *model) frameReady(f pageFrame) tea.Cmd {
 		return nil
 	}
 	p.busy = false
+	if f.downloadNotice != "" {
+		p.notice = f.downloadNotice
+		p.queue = nil
+		return m.siteInput()
+	}
+	if f.modal != nil {
+		p.modal = f.modal
+		p.queue = nil
+		p.held = tea.MouseButtonNone
+		return nil
+	}
 	if errors.Is(f.err, noPicture) {
 		p.notice = "粘贴失败，请点群聊输入框并检查本机图片"
 		if p.picker != nil {
-			p.notice = "请填写本机文件绝对路径，最大 20 MB"
+			p.notice = "请检查本机路径和文件数量，单个文件最大 20 MB"
 		}
 	} else if f.err != nil {
 		p.status = "源站页面不可用，请检查 Edge / Chrome 或网络"
@@ -257,12 +289,20 @@ func (m *model) frameReady(f pageFrame) tea.Cmd {
 			}
 			if !st.Picker {
 				p.picker = nil
+				p.pickerDown = 0
 			}
 		}
 		p.ready = true
 		p.w, p.h = f.w, f.h
 		p.shot = f.pic
 		p.status = ""
+		if f.state != nil && f.state.Download != nil && f.state.Download.ID != "" {
+			file := f.state.Download
+			p.modal = &siteModal{title: "保存文件", text: "将文件保存到本机 Downloads 文件夹？\n" + file.Name, download: file}
+			p.queue = nil
+			p.held = tea.MouseButtonNone
+			return nil
+		}
 	}
 	w, h := m.siteSize()
 	if len(p.queue) > 0 || w != f.w || h != f.h {
@@ -273,13 +313,20 @@ func (m *model) frameReady(f pageFrame) tea.Cmd {
 }
 func (m *model) sitePage() string {
 	p := m.siteView
+	if p.modal != nil {
+		return m.modalView(p.modal)
+	}
 	hint := muted("Ctrl+G  ·  源站群聊  ·  双击 Esc 隐藏")
 	if p.notice != "" {
 		hint = gold(p.notice)
 	}
 	if p.picker != nil {
-		p.picker.Width = max(5, m.w-43)
-		hint = "文件路径 " + p.picker.View() + "  Enter 上传  Esc 取消 " + gold(p.notice)
+		p.picker.Width = max(4, m.w-32)
+		p.picker.SetCursor(p.picker.Position())
+		hint = sky("[取消] ") + mint("[上传] ") + p.picker.View()
+		if p.notice != "" {
+			hint = sky("[取消] ") + mint("[上传] ") + gold(p.notice)
+		}
 	}
 	lines := []string{sky("[返回终端] ") + hint}
 	if p.status != "" {
@@ -304,7 +351,26 @@ func (m *model) siteMouse(v tea.MouseMsg) tea.Cmd {
 	if v.Y == 0 && v.X < 10 && v.Action == tea.MouseActionPress && v.Button == tea.MouseButtonLeft {
 		return m.exitSite()
 	}
+	if p.modal != nil {
+		return m.modalMouse(p.modal, v)
+	}
 	if p.picker != nil {
+		prev := p.pickerDown
+		p.pickerDown = 0
+		if v.Y != 0 || m.w < 38 || m.h < 10 {
+			return nil
+		}
+		if v.Action == tea.MouseActionPress && v.Button == tea.MouseButtonLeft {
+			p.pickerDown = v.X
+		}
+		if v.Action == tea.MouseActionRelease && v.X == prev {
+			if v.X >= 11 && v.X < 17 {
+				return m.chooseSiteFile("")
+			}
+			if v.X >= 18 && v.X < 24 && p.picker.Value() != "" {
+				return m.chooseSiteFile(p.picker.Value())
+			}
+		}
 		return nil
 	}
 	outside := v.X < 0 || v.Y < 1 || v.X >= p.cols || v.Y > p.rows
@@ -450,11 +516,24 @@ func (m *model) siteKey(k tea.KeyMsg) tea.Cmd {
 	if k.Type == tea.KeyCtrlG {
 		return m.exitSite()
 	}
+	if d := m.siteView.modal; d != nil {
+		return m.modalKey(d, k)
+	}
 	if !m.siteView.ready {
 		return nil
 	}
 	m.siteView.notice = ""
 	if field := m.siteView.picker; field != nil {
+		m.siteView.pickerDown = 0
+		if k.Paste && k.Type == tea.KeyRunes {
+			parts := pathSeparator.Split(strings.TrimSpace(string(k.Runes)), -1)
+			if len(parts) > 1 {
+				for i, part := range parts {
+					parts[i] = "\"" + strings.Trim(strings.TrimSpace(part), "'\"") + "\""
+				}
+				k.Runes = []rune(strings.Join(parts, " "))
+			}
+		}
 		switch k.Type {
 		case tea.KeyEsc:
 			return m.chooseSiteFile("")
@@ -508,26 +587,34 @@ func (m *model) chooseSiteFile(raw string) tea.Cmd {
 			_, e := cd.Evaluate[bool](`window.jhChoose(null)`)(ctx, t)
 			return e
 		}
-		path := strings.Trim(strings.TrimSpace(raw), "'\"")
-		if !filepath.IsAbs(path) || strings.HasPrefix(path, `\\`) || strings.HasPrefix(path, "//") {
+		paths := pathSeparator.Split(strings.TrimSpace(raw), -1)
+		if len(paths) > maxAttachments {
 			return noPicture
 		}
-		st, e := os.Stat(path)
-		if e != nil || !st.Mode().IsRegular() || st.Size() < 1 || st.Size() > 20<<20 {
-			return noPicture
+		defer func() { _, _ = cd.Evaluate[bool]("delete window.jhSelected")(ctx, t) }()
+		for i, part := range paths {
+			path := strings.Trim(strings.TrimSpace(part), "'\"")
+			if !filepath.IsAbs(path) {
+				return noPicture
+			}
+			b, e := readMedia(path)
+			if e != nil {
+				return noPicture
+			}
+			mime := clipType(b)
+			if mime == "" {
+				mime = http.DetectContentType(b)
+			}
+			script := fmt.Sprintf(`(()=>{if(location.origin!==%q)return false;
+ if(%d===0)window.jhSelected=new DataTransfer();
+ window.jhSelected.items.add(new File([Uint8Array.from(atob(%q),c=>c.charCodeAt(0))],%q,{type:%q}));
+ return true})()`, origin, i, base64.StdEncoding.EncodeToString(b), filepath.Base(path), mime)
+			if ok, e := cd.Evaluate[bool](script)(ctx, t); e != nil || !ok {
+				return noPicture
+			}
 		}
-		f, e := os.Open(path)
-		if e != nil {
-			return noPicture
-		}
-		defer f.Close()
-		b, e := io.ReadAll(io.LimitReader(f, 20<<20+1))
-		if e != nil || len(b) > 20<<20 {
-			return noPicture
-		}
-		script := fmt.Sprintf(`location.origin===%q && window.jhChoose(new File([Uint8Array.from(atob(%q),c=>c.charCodeAt(0))],%q,{type:%q}))`, origin, base64.StdEncoding.EncodeToString(b), filepath.Base(path), http.DetectContentType(b))
-		ok, e := cd.Evaluate[bool](script)(ctx, t)
-		if e != nil || !ok {
+		script := fmt.Sprintf(`location.origin===%q&&window.jhChoose(window.jhSelected)`, origin)
+		if ok, e := cd.Evaluate[bool](script)(ctx, t); e != nil || !ok {
 			return noPicture
 		}
 		return nil

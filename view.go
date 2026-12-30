@@ -616,6 +616,6 @@ func (m *model) viewer(msg message, pics []media) string {
 	if m.status != "" {
 		detail = fit(" "+simple(m.status), w-5)
 	}
-	lines = append(lines, line(" │")+muted(detail)+line("│"), line(" ╰"+strings.Repeat("─", w-5)+"╯"), m.tools(len(album), pic))
+	lines = append(lines, line(" │")+muted(detail)+line("│"), line(" ╰"+strings.Repeat("─", w-5)+"╯"), m.tools(len(album), pic, msg.ViewOnly))
 	return screen(lines, w, h)
 }

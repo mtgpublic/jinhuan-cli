@@ -199,7 +199,7 @@ func (m *model) lineWidth(row string) int {
 	}
 	return ansi.StringWidth(row)
 }
-func (m *model) tools(count int, pic media) string {
+func (m *model) tools(count int, pic media, viewOnly bool) string {
 	bar := " "
 	type control struct{ title, key string }
 	items := []control{{"A 上一张", "k"}, {"D 下一张", "j"}, {"缩放", "z"}, {"关闭", "v"}, {"S 添加表情", "s"}, {"原图", "o"}, {"Y 保存", "y"}, {"重试", "r"}, {"切换显示", "p"}}
@@ -252,7 +252,13 @@ func (m *model) tools(count int, pic media) string {
 		}
 		items = append(items, control{"Z缩放", "z"}, control{"P显示", "p"})
 	}
+	if !pic.video() && pic.K != "v" {
+		items = append(items, control{"C 复制", "c"})
+	}
 	for _, item := range items {
+		if viewOnly && (item.key == "s" || item.key == "c" || item.key == "y" || item.key == "o") {
+			continue
+		}
 		if count < 2 && (item.key == "k" || item.key == "j") {
 			continue
 		}

@@ -4,7 +4,7 @@ import {randomBytes} from 'node:crypto'
 import http from 'node:http'
 import {spawn} from 'node:child_process'
 import {once} from 'node:events'
-import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,readdirSync,rmSync} from 'node:fs'
+import {symlinkSync,mkdtempSync,mkdirSync,readFileSync,writeFileSync,readdirSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join,resolve} from 'node:path'
 import {createServer} from 'node:net'
@@ -54,7 +54,25 @@ try {
  for(const title of TITLE_COLLECTION.filter(x=>x.enabled&&!x.limited&&!x.newcomer&&!x.commemorative).slice(0,4)){
   db.prepare('INSERT INTO instant_card_pools(title,owner_id,created_at,updated_at) VALUES(?,701,unixepoch(),unixepoch())').run(title.id)
  }
- server=spawn(process.execPath,['--import',resolve('scripts/local-ai.mjs'),'server/main.mjs'],{cwd:site,env:{PATH:process.env.PATH,HOST:host,PORT:String(port),MEME_ROOT:root,CLIENT_DIR:join(site,'public'),DISABLE_CRON:'1',CHAT_REALTIME_GROUPS:'8'},stdio:['ignore','ignore','inherit']})
+ // Separately deployed sticker index is absent from a source checkout.
+ // Supply its favorites tab in the disposable client tree only.
+ const client=join(root,'client')
+ mkdirSync(join(client,'stickers'),{recursive:true})
+ for(const folder of ['', 'stickers']){
+  for(const name of readdirSync(join(site,'public',folder))){
+   if(!folder&&['stickers','ship-it'].includes(name)||folder&&name==='packs.json')continue
+   symlinkSync(join(site,'public',folder,name),join(client,folder,name))
+  }
+ }
+ writeFileSync(join(client,'stickers','packs.json'),JSON.stringify([{key:'muscle',label:'收藏',ext:'webp',items:['sample']}]))
+ // Build the iframe entry too. The public directory contains only its audio.
+ const ship=join(client,'ship-it')
+ mkdirSync(ship)
+ symlinkSync(join(site,'public','ship-it','audio'),join(ship,'audio'))
+ const {build}=await import(pathToFileURL(join(site,'node_modules/esbuild/lib/main.js')))
+ await build({entryPoints:[join(site,'web/ship-it/src/main.js')],outfile:join(ship,'main.js'),bundle:true,format:'esm',target:'esnext',define:{'import.meta.env':'{}'}})
+ writeFileSync(join(ship,'index.html'),readFileSync(join(site,'web/ship-it/index.html'),'utf8').replace('./src/main.js','./main.js'))
+ server=spawn(process.execPath,['--import',resolve('scripts/local-ai.mjs'),'server/main.mjs'],{cwd:site,env:{PATH:process.env.PATH,HOST:host,PORT:String(port),MEME_ROOT:root,CLIENT_DIR:client,DISABLE_CRON:'1',CHAT_REALTIME_GROUPS:'8'},stdio:['ignore','ignore','inherit']})
  for(let n=0;n<120;n++){
   if(server.exitCode!==null||n===119)throw Error('Local server startup failed')
   if(await fetch(origin+'/api/me').then(r=>r.ok).catch(()=>false))break
