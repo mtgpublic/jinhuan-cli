@@ -100,6 +100,7 @@ func (m *model) groupCommands(add func(string, string, func() tea.Cmd)) {
 	add("b", "切换图片遮罩   B", func() tea.Cmd { m.finish(""); return m.toggleMask() })
 	add("latest", "回到最新消息", func() tea.Cmd { m.finish(""); return m.latest() })
 	add("g", "切换群聊", func() tea.Cmd { m.finish(""); return m.key(tea.KeyMsg{Type: tea.KeyTab}) })
+	add("proxy", "网络代理 · 仅本客户端", m.proxyMenu)
 	add("update", "客户端更新 · v"+version, m.updatesMenu)
 	add("clear", "清除本机数据并退出", m.confirmClear)
 	add("h", "快捷键", func() tea.Cmd { m.finish(""); m.help = true; return nil })

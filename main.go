@@ -17,7 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.17.3"
+const version = "0.17.4"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -451,6 +451,9 @@ func (m *model) submit() tea.Cmd {
 func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := raw.(type) {
 	case releaseCheck:
+		if v.source != nil && v.source != route(m.ctx) {
+			return m, nil
+		}
 		m.checking = false
 		m.release = v.release
 		m.updateError = v.err
@@ -834,6 +837,8 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			return m.panelKey(k)
 		}
 		switch key {
+		case "7":
+			return m.proxyMenu()
 		case "4":
 			return m.updatesMenu()
 		case "5":
@@ -842,11 +847,17 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			m.memoryOnly = !m.memoryOnly
 			return nil
 		case "1", "enter":
+			if route(m.ctx).value == blockedMode {
+				return m.report(errProxyLocked)
+			}
 			m.status = ""
 			m.mode = "name"
 			m.input.Placeholder = "输入尽欢登录名"
 			m.input.Width = max(1, min(36, m.w-8))
 		case "3":
+			if route(m.ctx).value == blockedMode {
+				return m.report(errProxyLocked)
+			}
 			return m.connect()
 		case "2", "d":
 			m.demo()
@@ -1237,7 +1248,14 @@ func run() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	removePrevious()
-	m := newModel(ctx, site, mode)
+	proxy := readProxy()
+	if proxy == blockedMode {
+		mode = "start"
+	}
+	m := newModel(networkContext(ctx, proxy), site, mode)
+	if proxy == blockedMode {
+		m.status = errProxyLocked.Error()
+	}
 	m.autoInstall = autoEnabled()
 	m.announcement = needsAnnouncement(mode)
 	m.cell, m.terminalDark = detectTerminal()

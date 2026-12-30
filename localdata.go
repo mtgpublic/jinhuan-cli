@@ -170,7 +170,7 @@ func (m *model) confirmClear() tea.Cmd {
 	p := m.show("清除本机数据并退出？")
 	p.add("取消", m.backPanel)
 	p.add("确认清除所有账号的本机数据并退出", func() tea.Cmd { m.clearOnExit = true; return tea.Quit })
-	m.detailRows(p, "删除本机阅读位置、偏好、置顶、使用记录、本地表情收藏和缓存。\n保留下载、导出文件和站点上的数据。")
+	m.detailRows(p, "删除代理配置、本机阅读位置、偏好、置顶、使用记录、本地表情收藏和缓存。\n保留下载、导出文件和站点上的数据。")
 	return nil
 }
 
@@ -211,7 +211,7 @@ func clearFiles(dir string) error {
 			return e
 		}
 		for _, f := range entries {
-			ok := settingsName.MatchString(f.Name()) || f.Name() == "automatic-updates" || f.Name() == seenRelease
+			ok := settingsName.MatchString(f.Name()) || f.Name() == "automatic-updates" || f.Name() == seenRelease || f.Name() == proxyFile
 			if path != dir {
 				ok = cacheName.MatchString(f.Name()) || tempCacheName.MatchString(f.Name())
 			}

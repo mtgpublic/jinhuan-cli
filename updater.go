@@ -36,6 +36,7 @@ type releaseInfo struct {
 	Assets            []releaseAsset
 }
 type releaseCheck struct {
+	source  *cliRoute
 	release *releaseInfo
 	err     error
 }
@@ -278,6 +279,10 @@ func setAuto(on bool) error {
 	return errors.Join(e, f.Close())
 }
 func (m *model) checkUpdates() tea.Cmd {
+	if route(m.ctx).value == blockedMode {
+		m.updateError = errProxyLocked
+		return nil
+	}
 	if m.checking || m.installing || m.installed {
 		return nil
 	}
@@ -285,7 +290,7 @@ func (m *model) checkUpdates() tea.Cmd {
 	m.status = ""
 	m.checking = true
 	ctx := m.ctx
-	return func() tea.Msg { return checkRelease(ctx, version) }
+	return func() tea.Msg { result := checkRelease(ctx, version); result.source = route(ctx); return result }
 }
 func (m *model) downloadUpdate() tea.Cmd {
 	if m.installing || m.release == nil || m.installed {

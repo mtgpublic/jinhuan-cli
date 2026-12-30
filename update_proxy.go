@@ -12,6 +12,9 @@ import (
 // Restrict system proxy discovery to update requests. Explicit shell settings
 // (including NO_PROXY) take precedence over desktop settings.
 func releaseTransport(ctx context.Context) http.RoundTripper {
+	if t := route(ctx).transport; t != nil {
+		return t
+	}
 	t, ok := http.DefaultTransport.(*http.Transport)
 	if !ok || os.Getenv("HTTPS_PROXY")+os.Getenv("https_proxy")+os.Getenv("NO_PROXY")+os.Getenv("no_proxy") != "" {
 		return http.DefaultTransport

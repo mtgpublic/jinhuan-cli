@@ -17,14 +17,14 @@ import (
 // Only public sticker files are eligible. Never send chat credentials,
 // user uploads, private favorites or /api/me to the shared cache.
 var publicSticker = regexp.MustCompile(`^/(emoji-search\.json|stickers/((packs|extra-packs|dupes)\.json|[a-z]{1,32}/(thumbs/)?[a-z0-9_]{1,80}\.(webp|gif|png)))$`)
-var stickerHTTP = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func getPublicSticker(ctx context.Context, origin, path string) ([]byte, error) {
 	req, e := http.NewRequestWithContext(ctx, http.MethodGet, origin+path, nil)
 	if e != nil {
 		return nil, e
 	}
-	resp, e := stickerHTTP.Do(req)
+	client := http.Client{Transport: route(ctx).clientTransport(), Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, e := client.Do(req)
 	if e != nil {
 		return nil, e
 	}

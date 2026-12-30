@@ -137,7 +137,7 @@ func login(ctx context.Context, origin string, headless bool) (*session, []group
 	} else {
 		opts = append(opts, cd.VisibleWindow)
 	}
-	alloc, stop := cd.NewExecAllocator(ctx, opts...)
+	alloc, stop := browserAllocator(ctx, opts...)
 	tab, cancel := cd.NewContext(alloc, cd.WithErrorf(func(string, ...any) {}))
 	s := &session{ctx: tab, origin: origin, close: func() { cancel(); stop() }}
 	ok := false

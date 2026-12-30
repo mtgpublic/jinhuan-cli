@@ -63,14 +63,33 @@ func (m *model) welcome() string {
 			mode += " ✓"
 		}
 		y := len(lines) - 1
-		for i, label := range []string{update, "5 清除数据", mode} {
+		clear := "5 清除数据"
+		if m.w < 52 {
+			clear = "5 清除"
+			mode = strings.Replace(mode, "不保存", "临时", 1)
+			switch {
+			case m.installed:
+				update = "4 重启"
+			case m.installing:
+				update = "4 下载"
+			default:
+				if !m.installFailed {
+					update = "4 更新"
+				}
+			}
+		}
+		for i, label := range []string{update, clear, mode, "7 代理"} {
 			x := ansi.StringWidth(lines[y])
 			m.targets = append(m.targets, region{image.Rect(x, y, x+ansi.StringWidth(label), y+1), target{action: fmt.Sprint(i + 4)}})
 			lines[y] += sky(label) + "  "
 		}
 	}
 	if m.status != "" {
-		lines = append(lines, "", gold(" "+simple(m.status)))
+		if m.mode == "start" && len(lines)+2 > m.h {
+			lines[len(lines)-2] = gold(" " + simple(m.status))
+		} else {
+			lines = append(lines, "", gold(" "+simple(m.status)))
+		}
 	}
 	return screen(lines, m.w, m.h)
 }

@@ -71,7 +71,7 @@ type pageTick struct {
 }
 
 func (s *session) newScreen() *siteScreen {
-	parent, stop := cd.NewExecAllocator(s.ctx, cd.NoFirstRun, cd.NoDefaultBrowserCheck, cd.Flag("disable-sync", true), cd.Headless)
+	parent, stop := browserAllocator(s.ctx, cd.NoFirstRun, cd.NoDefaultBrowserCheck, cd.Flag("disable-sync", true), cd.Headless)
 	dialogs := make(chan page.EventJavascriptDialogOpening, 1)
 	ctx, cancel := cd.NewContext(parent, cd.WithErrorf(func(string, ...any) {}), cd.WithListener(func(ev any) {
 		if dialog, ok := ev.(*page.EventJavascriptDialogOpening); ok {

@@ -13,9 +13,10 @@ import (
 // Ship the notes with the binary so manual replacements and offline starts
 // show the changes for the running version, even if another release exists.
 var releaseNotes = []string{
-	"启动时检查终端的高清图片支持",
-	"未检测到 Sixel 时提示更换终端",
-	"预览时仍可按 o 打开原图",
+	"启动页按 7，群聊输入 /proxy",
+	"支持 HTTP、SOCKS5 和直连",
+	"代理设置加密保存，可测试连接",
+	"群聊中修改后，重启切换聊天连接",
 }
 
 // Only this release includes the retrospective. Future versions use releaseNotes alone.
@@ -23,7 +24,7 @@ func announcementSections(v string) [][]string {
 	if v != "0.17.3" {
 		return [][]string{append([]string{"v" + v}, releaseNotes...)}
 	}
-	current := append([]string{"v" + v + "  高清图片检测"}, releaseNotes...)
+	current := []string{"v0.17.3  高清图片检测", "启动时检查终端的高清图片支持", "未检测到 Sixel 时提示更换终端", "预览时仍可按 o 打开原图"}
 	current = append(current, "翻页回顾至 v0.13.0，Esc 关闭")
 	return [][]string{
 		current,

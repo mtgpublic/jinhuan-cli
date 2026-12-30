@@ -65,7 +65,7 @@ type clipDecoder struct {
 }
 
 func newDecoder(parent context.Context) *clipDecoder {
-	alloc, stop := cd.NewExecAllocator(parent, cd.NoFirstRun, cd.NoDefaultBrowserCheck, cd.Headless, cd.Flag("mute-audio", false), cd.Flag("disable-sync", true), cd.Flag("autoplay-policy", "no-user-gesture-required"))
+	alloc, stop := browserAllocator(parent, cd.NoFirstRun, cd.NoDefaultBrowserCheck, cd.Headless, cd.Flag("mute-audio", false), cd.Flag("disable-sync", true), cd.Flag("autoplay-policy", "no-user-gesture-required"))
 	tab, cancel := cd.NewContext(alloc, cd.WithErrorf(func(string, ...any) {}))
 	return &clipDecoder{tab, func() { cancel(); stop() }}
 }

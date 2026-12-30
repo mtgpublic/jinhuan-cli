@@ -40,7 +40,7 @@ type uploadResult struct {
 func passwordLogin(parent context.Context, site, name, password string) connected {
 	ctx, cancel := context.WithCancel(parent)
 	jar, _ := cookiejar.New(nil)
-	n := &nativeClient{client: &http.Client{Jar: jar, Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	n := &nativeClient{client: &http.Client{Transport: route(ctx).clientTransport(), Jar: jar, Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	s := &session{ctx: ctx, origin: site, native: n, close: func() {
 		cancel()
 		n.mu.Lock()
@@ -197,6 +197,9 @@ func (s *session) listen(arg any) error {
 	n.live = false
 	n.mu.Unlock()
 	dialer := websocket.Dialer{Proxy: http.ProxyFromEnvironment, HandshakeTimeout: 6 * time.Second, Jar: n.client.Jar}
+	if t := route(s.ctx).transport; t != nil {
+		dialer.Proxy = t.Proxy
+	}
 	ws, _, err := dialer.DialContext(s.ctx, "ws"+strings.TrimPrefix(s.origin, "http")+"/api/chat/ws", http.Header{"Origin": {s.origin}})
 	if err != nil {
 		return err

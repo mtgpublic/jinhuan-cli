@@ -17,7 +17,7 @@ func (s *session) openSite(path string) error {
 	parent := s.ctx
 	stop := func() {}
 	if s.native != nil {
-		parent, stop = cd.NewExecAllocator(parent, cd.NoFirstRun, cd.NoDefaultBrowserCheck, cd.Flag("disable-sync", true), cd.VisibleWindow)
+		parent, stop = browserAllocator(parent, cd.NoFirstRun, cd.NoDefaultBrowserCheck, cd.Flag("disable-sync", true), cd.VisibleWindow)
 	}
 	tab, cancel := cd.NewContext(parent, cd.WithErrorf(func(string, ...any) {}))
 	if err := cd.Do(tab, cd.Navigate(s.origin+path)); err != nil {
