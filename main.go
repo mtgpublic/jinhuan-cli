@@ -1,0 +1,683 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"os"
+	"sort"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf16"
+
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+)
+
+const version = "0.1.0"
+const defaultSite = "https://52dmeme.com"
+
+type room struct {
+	messages        []message
+	draft           string
+	reply, selected int
+	after           int
+	since           int64
+}
+type model struct {
+	loginName                                string
+	ctx                                      context.Context
+	site                                     string
+	s                                        *session
+	mode                                     string
+	groups                                   []group
+	rooms                                    map[int]*room
+	g, choice, w, h                          int
+	input                                    textinput.Model
+	status                                   string
+	side, zoom, help, sending, loading, live bool
+	index, scroll, serial                    int
+	cache                                    map[string]*picture
+	active                                   int
+	lastRead, lastSocket                     time.Time
+}
+type connected struct {
+	s      *session
+	groups []group
+	err    error
+}
+type tick time.Time
+type update struct {
+	serial                        int
+	h                             history
+	older, live, read, subscribed bool
+	err                           error
+}
+type posted struct {
+	m   message
+	err error
+	img image.Image
+}
+type notice string
+
+func simple(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' {
+			return r
+		}
+		if unicode.IsControl(r) || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 {
+			return ' '
+		}
+		return r
+	}, s)
+}
+func newModel(ctx context.Context, site, mode string) *model {
+	t := textinput.New()
+	t.Prompt = ""
+	t.Placeholder = "写点什么…"
+	t.Focus()
+	t.SetCursorMode(textinput.CursorStatic)
+	t.PlaceholderStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#8395A3"))
+	m := &model{ctx: ctx, site: site, mode: mode, input: t, w: 90, h: 28, rooms: map[int]*room{}, cache: map[string]*picture{}}
+	if mode == "name" {
+		m.input.Placeholder = "输入尽欢登录名"
+	}
+	if mode == "demo" {
+		m.demo()
+	}
+	return m
+}
+func (m *model) demo() {
+	m.mode = "demo"
+	m.groups = []group{{1, "迷友", 0}, {2, "摄影小组", 3}, {3, "夜猫子", 0}}
+	m.g = 1
+	m.rooms[1] = &room{messages: []message{
+		{ID: 119446, Created: time.Now().Add(-5 * time.Minute).Unix(), User: user{Name: "白茶"}, Body: "刚下班，今天的晚霞好漂亮。"},
+		{ID: 119447, Created: time.Now().Add(-3 * time.Minute).Unix(), User: user{Name: "小屿"}, Body: "分享一张湖边的日落", Media: []media{{U: "/img/demo"}}},
+		{ID: 119448, Created: time.Now().Add(-time.Minute).Unix(), User: user{Name: "空山"}, Body: "帆船刚好经过，像一张明信片。"},
+		{ID: 119449, Created: time.Now().Unix(), User: user{Name: "你"}, Body: "这张我想留着做壁纸！", Mine: true},
+	}}
+	img, _, _ := image.Decode(bytes.NewReader(dusk))
+	m.cache["/img/demo"] = &picture{img: img, url: "/img/demo"}
+}
+func (m *model) room() *room {
+	if m.rooms[m.g] == nil {
+		m.rooms[m.g] = &room{}
+	}
+	return m.rooms[m.g]
+}
+func (r *room) current() int {
+	if r.selected != 0 {
+		for i, msg := range r.messages {
+			if msg.ID == r.selected {
+				return i
+			}
+		}
+	}
+	return len(r.messages) - 1
+}
+func (r *room) merge(list []message) {
+	byID := map[int]int{}
+	for i, msg := range r.messages {
+		byID[msg.ID] = i
+	}
+	for _, msg := range list {
+		if i, found := byID[msg.ID]; found {
+			r.messages[i] = msg
+		} else {
+			byID[msg.ID] = len(r.messages)
+			r.messages = append(r.messages, msg)
+		}
+	}
+	sort.Slice(r.messages, func(i, j int) bool { return r.messages[i].ID < r.messages[j].ID })
+}
+func (m *model) Init() tea.Cmd {
+	if m.mode == "login" {
+		return m.connect()
+	}
+	return nil
+}
+func (m *model) connect() tea.Cmd {
+	m.mode = "login"
+	m.status = ""
+	ctx, site := m.ctx, m.site
+	return func() tea.Msg { s, g, e := login(ctx, site, false); return connected{s, g, e} }
+}
+func later(d time.Duration) tea.Cmd { return tea.Tick(d, func(t time.Time) tea.Msg { return tick(t) }) }
+func (m *model) refresh(before int) tea.Cmd {
+	if m.s == nil || m.loading {
+		return nil
+	}
+	m.loading = true
+	r := m.room()
+	after, since := r.after, r.since
+	s, g, n := m.s, m.g, m.serial
+	last, ws := m.lastRead, m.lastSocket
+	return func() tea.Msg {
+		result := update{serial: n, older: before != 0}
+		if before != 0 {
+			after = 0
+			since = 0
+		} else if !last.IsZero() {
+			var state socketState
+			if err := s.call("state", "", g, &state); err != nil {
+				result.err = err
+				return result
+			}
+			result.live = state.Live
+			wait := 3 * time.Second
+			if state.Live {
+				wait = 25 * time.Second
+			}
+			if !state.Dirty && time.Since(last) < wait {
+				return result
+			}
+		}
+		result.read = true
+		result.h, result.err = s.read(g, after, since, before)
+		if result.err == nil && before == 0 && result.h.Cursor == nil && (last.IsZero() || result.live) {
+			result.live = false
+			_ = s.call("unsubscribe", "", nil, nil)
+		}
+		if result.err == nil && before == 0 && result.h.Cursor != nil && (!result.live && time.Since(ws) > 20*time.Second || last.IsZero()) {
+			_ = s.call("subscribe", "", map[string]any{"group": g, "cursor": *result.h.Cursor, "generation": result.h.Generation}, nil)
+			result.subscribed = true
+		}
+		return result
+	}
+}
+
+// Keep only a short window of full-color thumbnails. Fetch other attachments on demand.
+func (m *model) images() tea.Cmd {
+	r := m.room()
+	keep := map[string]bool{}
+	var urls []string
+	for i := r.current(); i >= 0 && i >= r.current()-10; i-- {
+		pics := r.messages[i].pics()
+		if len(pics) == 0 {
+			continue
+		}
+		if m.zoom && i == r.current() && m.index < len(pics) {
+			pics = pics[m.index : m.index+1]
+		} else {
+			pics = pics[:1]
+		}
+		for _, pic := range pics {
+			if pic.B == 0 && !keep[pic.U] {
+				keep[pic.U] = true
+				urls = append(urls, pic.U)
+			}
+		}
+	}
+	if len(m.cache) > 64 && m.s != nil {
+		for u := range m.cache {
+			if !keep[u] {
+				delete(m.cache, u)
+			}
+		}
+	}
+	var cmds []tea.Cmd
+	for _, u := range urls {
+		if m.active >= 3 {
+			break
+		}
+		if _, ok := m.cache[u]; !ok {
+			m.cache[u] = &picture{url: u}
+			m.active++
+			cmds = append(cmds, loadPicture(m.s, u))
+		}
+	}
+	return tea.Batch(cmds...)
+}
+func (m *model) change(i int) tea.Cmd {
+	m.side = false
+	if m.g == m.groups[i].ID {
+		return nil
+	}
+	m.room().draft = m.input.Value()
+	m.g = m.groups[i].ID
+	m.input.SetValue(m.room().draft)
+	m.input.CursorEnd()
+	m.serial++
+	m.loading = false
+	m.live = false
+	m.index = 0
+	m.scroll = 0
+	m.status = ""
+	m.lastRead = time.Time{}
+	if m.s != nil {
+		m.room().messages = nil
+		m.room().after = 0
+		m.room().since = 0
+		m.room().selected = 0
+	}
+	return tea.Batch(m.refresh(0), m.images())
+}
+func (m *model) submit() tea.Cmd {
+	text := strings.TrimSpace(m.input.Value())
+	if text == "" || m.sending {
+		return nil
+	}
+	if text == "/quit" {
+		return tea.Quit
+	}
+	if text == "/help" {
+		m.help = true
+		m.input.Reset()
+		return nil
+	}
+	var path string
+	if text == "/img" || strings.HasPrefix(text, "/img ") {
+		path = strings.Trim(strings.TrimSpace(strings.TrimPrefix(text, "/img")), "\"'")
+		if path == "" {
+			m.status = "请在 /img 后填写图片路径"
+			return nil
+		}
+		text = ""
+	}
+	if len(utf16.Encode([]rune(text))) > 2000 {
+		m.status = "消息超过 2000 字，请分段发送"
+		return nil
+	}
+	m.sending = true
+	m.status = "发送中…"
+	s, g, r := m.s, m.g, m.room()
+	reply := r.reply
+	id := 119450
+	if len(r.messages) > 0 {
+		id = max(id, r.messages[len(r.messages)-1].ID+1)
+	}
+	return func() tea.Msg {
+		var file []byte
+		var e error
+		if path != "" {
+			file, e = localFile(path)
+			if e != nil {
+				return posted{err: e}
+			}
+		}
+		if s != nil {
+			msg, e := s.post(g, text, reply, file)
+			return posted{m: msg, err: e}
+		}
+		msg := message{ID: id, Body: text, Mine: true, User: user{Name: "你"}, Created: time.Now().Unix()}
+		var img image.Image
+		if file != nil {
+			img, _, e = image.Decode(bytes.NewReader(file))
+			msg.Media = []media{{U: fmt.Sprintf("/img/demo-%d-%d", g, id)}}
+		}
+		return posted{m: msg, err: e, img: img}
+	}
+}
+func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
+	switch v := raw.(type) {
+	case tea.WindowSizeMsg:
+		m.w = v.Width
+		m.h = v.Height
+		m.input.Width = max(8, m.w-7)
+		if m.mode == "name" || m.mode == "password" {
+			m.input.Width = min(36, m.w-8)
+		}
+	case connected:
+		if v.err != nil {
+			m.mode = "start"
+			m.status = v.err.Error()
+			return m, nil
+		}
+		m.mode = "chat"
+		m.s = v.s
+		m.groups = v.groups
+		m.g = v.groups[0].ID
+		return m, tea.Batch(m.refresh(0), later(time.Second))
+	case tick:
+		if m.s != nil && m.s.ctx.Err() != nil {
+			m.status = "独立窗口已关闭，请退出后重新登录"
+			return m, nil
+		}
+		return m, tea.Batch(m.refresh(0), later(650*time.Millisecond))
+	case update:
+		if v.serial != m.serial {
+			return m, nil
+		}
+		m.loading = false
+		if v.err != nil {
+			m.status = v.err.Error()
+			if errors.Is(v.err, errAccess) {
+				m.room().messages = nil
+				m.room().after = 0
+				m.room().since = 0
+				m.zoom = false
+				m.cache = map[string]*picture{}
+			}
+			m.live = false
+			m.lastRead = time.Now()
+			return m, nil
+		}
+		if !v.older {
+			m.live = v.live
+		}
+		if v.subscribed {
+			m.lastSocket = time.Now()
+		}
+		if !v.read {
+			return m, nil
+		}
+		if m.status == errAccess.Error() {
+			m.status = ""
+		}
+		r := m.room()
+		r.merge(v.h.Items)
+		if v.older {
+			if len(v.h.Items) == 0 {
+				m.status = "已经到最早一条了"
+			}
+			return m, m.images()
+		}
+		for _, patch := range v.h.Changed {
+			for i, msg := range r.messages {
+				if msg.ID == patch.ID {
+					r.messages[i] = patch
+					break
+				}
+			}
+		}
+		for _, msg := range v.h.Items {
+			r.after = max(r.after, msg.ID)
+		}
+		r.since = v.h.Now
+		m.lastRead = time.Now()
+		if v.h.More && len(v.h.Items) >= 100 {
+			m.lastRead = time.Time{}
+		}
+		return m, m.images()
+	case picture:
+		m.cache[v.url] = &v
+		m.active--
+		return m, m.images()
+	case notice:
+		m.status = string(v)
+	case posted:
+		m.sending = false
+		if v.err != nil {
+			m.status = v.err.Error()
+			return m, nil
+		}
+		if v.img != nil {
+			m.cache[v.m.Media[0].U] = &picture{img: v.img}
+		}
+		m.room().merge([]message{v.m})
+		m.room().selected = 0
+		m.room().reply = 0
+		m.scroll = 0
+		m.index = 0
+		m.input.Reset()
+		m.status = ""
+		return m, m.images()
+	case tea.KeyMsg:
+		return m, m.key(v)
+	default:
+		var cmd tea.Cmd
+		m.input, cmd = m.input.Update(raw)
+		return m, cmd
+	}
+	return m, nil
+}
+func (m *model) resetInput() {
+	m.input.Reset()
+	m.input.EchoMode = textinput.EchoNormal
+	m.input.Placeholder = "写点什么…"
+	m.input.Width = max(8, m.w-7)
+}
+func (m *model) key(k tea.KeyMsg) tea.Cmd {
+	key := k.String()
+	if key == "ctrl+c" {
+		return tea.Quit
+	}
+	if m.mode == "name" || m.mode == "password" {
+		if key == "esc" {
+			m.mode = "start"
+			m.resetInput()
+			return nil
+		}
+		if key == "enter" {
+			val := m.input.Value()
+			if val == "" {
+				return nil
+			}
+			if m.mode == "name" {
+				m.loginName = strings.TrimSpace(val)
+				m.mode = "password"
+				m.input.Reset()
+				m.input.Placeholder = "输入登录密码"
+				m.input.EchoMode = textinput.EchoPassword
+				m.input.EchoCharacter = '*'
+				return nil
+			}
+			m.mode = "signing"
+			m.resetInput()
+			name, site, ctx := m.loginName, m.site, m.ctx
+			return func() tea.Msg { return passwordLogin(ctx, site, name, val) }
+		}
+		var cmd tea.Cmd
+		m.input, cmd = m.input.Update(k)
+		return cmd
+	}
+	if m.mode == "signing" {
+		return nil
+	}
+	if m.mode == "login" {
+		if key == "esc" {
+			return tea.Quit
+		}
+		return nil
+	}
+	if m.mode == "start" {
+		switch key {
+		case "1", "enter":
+			m.status = ""
+			m.mode = "name"
+			m.input.Placeholder = "输入尽欢登录名"
+			m.input.Width = min(36, m.w-8)
+		case "3":
+			return m.connect()
+		case "2", "d":
+			m.demo()
+			m.status = ""
+		case "q", "esc":
+			return tea.Quit
+		}
+		return nil
+	}
+	if m.help {
+		m.help = false
+		return nil
+	}
+	if key == "f1" {
+		m.help = true
+		return nil
+	}
+	if m.sending {
+		return nil
+	}
+	m.status = ""
+	r := m.room()
+	if m.side {
+		switch key {
+		case "up":
+			m.choice = max(0, m.choice-1)
+		case "down":
+			m.choice = min(len(m.groups)-1, m.choice+1)
+		case "enter":
+			return m.change(m.choice)
+		case "esc", "tab":
+			m.side = false
+		}
+		return nil
+	}
+	i := r.current()
+	if m.zoom {
+		if key == "esc" || key == "enter" || key == "ctrl+g" {
+			m.zoom = false
+			m.index = 0
+			return m.images()
+		}
+		if i < 0 || len(r.messages[i].pics()) == 0 {
+			m.zoom = false
+			return nil
+		}
+		pics := r.messages[i].pics()
+		m.index = min(m.index, len(pics)-1)
+		switch key {
+		case "left":
+			m.index = max(0, m.index-1)
+		case "right":
+			m.index = min(len(pics)-1, m.index+1)
+		case "r":
+			u := pics[m.index].U
+			if p := m.cache[u]; p != nil && p.err != nil {
+				delete(m.cache, u)
+			}
+		case "o":
+			if m.s != nil && pics[m.index].B == 0 {
+				u := pics[m.index].U
+				s := m.s
+				return func() tea.Msg {
+					if e := s.original(u); e != nil {
+						return notice(e.Error())
+					}
+					return notice("已打开原图")
+				}
+			}
+		}
+		return m.images()
+	}
+	switch key {
+	case "tab":
+		m.side = true
+		for j, g := range m.groups {
+			if g.ID == m.g {
+				m.choice = j
+			}
+		}
+		return nil
+	case "esc":
+		r.reply = 0
+		r.selected = 0
+		m.index = 0
+		m.scroll = 0
+		return m.images()
+	case "up", "down":
+		if i < 0 {
+			return nil
+		}
+		if key == "up" && i == 0 && m.s != nil {
+			r.selected = r.messages[0].ID
+			return m.refresh(r.selected)
+		}
+		if key == "up" {
+			i = max(0, i-1)
+		} else {
+			i++
+		}
+		if i >= len(r.messages) {
+			r.selected = 0
+		} else {
+			r.selected = r.messages[i].ID
+		}
+		m.index = 0
+		m.scroll = 0
+		return m.images()
+	case "pgup":
+		m.scroll = min(m.scroll+max(1, m.h-9), max(0, len(r.messages)*2000))
+		return nil
+	case "pgdown":
+		m.scroll = max(0, m.scroll-max(1, m.h-9))
+		return nil
+	case "ctrl+r":
+		if i >= 0 && !r.messages[i].Deleted {
+			r.reply = r.messages[i].ID
+		}
+		return nil
+	case "ctrl+g", "f2":
+		for ; i >= 0; i-- {
+			pics := r.messages[i].pics()
+			if len(pics) > 0 {
+				r.selected = r.messages[i].ID
+				m.index = 0
+				m.zoom = true
+				if pics[0].B != 0 {
+					m.zoom = false
+					m.status = "此图片设置了模糊，请在网站查看"
+					return nil
+				}
+				return m.images()
+			}
+		}
+		m.status = "当前没有可预览的图片"
+		return nil
+	case "ctrl+u":
+		if m.input.Value() == "" {
+			m.input.SetValue("/img ")
+			m.input.CursorEnd()
+		} else {
+			m.status = "请先处理输入框里的草稿"
+		}
+		return nil
+	case "enter":
+		return m.submit()
+	}
+	if k.Type == tea.KeyRunes {
+		k.Runes = []rune(simple(string(k.Runes)))
+	}
+	var cmd tea.Cmd
+	m.input, cmd = m.input.Update(k)
+	return cmd
+}
+func run() error {
+	site := os.Getenv("JINHUAN_URL")
+	if site == "" {
+		site = defaultSite
+	}
+	site, err := originOf(site)
+	if err != nil {
+		return err
+	}
+	mode := "start"
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "login", "chat":
+			mode = "name"
+		case "web":
+			mode = "login"
+		case "demo", "--demo":
+			mode = "demo"
+		case "--version", "-v":
+			fmt.Println(version)
+			return nil
+		default:
+			fmt.Println("jinhuan [login | web | demo | --version]")
+			return nil
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m := newModel(ctx, site, mode)
+	_, err = tea.NewProgram(m, tea.WithAltScreen()).Run()
+	if m.s != nil {
+		m.s.close()
+	}
+	if errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
+}
+func main() {
+	if e := run(); e != nil {
+		fmt.Fprintln(os.Stderr, e)
+		os.Exit(1)
+	}
+}
