@@ -1,0 +1,112 @@
+"""Smoke-test the packaged Linux CLI with the disposable local site."""
+
+import fcntl
+import os
+import platform
+import pty
+import re
+import select
+import struct
+import subprocess
+import tempfile
+import termios
+import time
+
+site = os.environ["JH_TEST_PEER_SITE"]
+if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]+", site):
+    raise SystemExit("Requires the local test site")
+arch = {"x86_64": "amd64", "aarch64": "arm64"}[platform.machine()]
+rows = {}
+
+
+def read_screen(seconds=0.6):
+    data = bytearray()
+    until = time.monotonic() + seconds
+    while select.select([master], [], [], max(0, until - time.monotonic()))[0]:
+        data += os.read(master, 65536)
+        if time.monotonic() >= until:
+            break
+    for number, row in re.findall(
+        rb"\x1b\[(\d+);1H\x1b\[2K(.*?)(?=\x1b\[\d+;1H\x1b\[2K|$)", data, re.S
+    ):
+        rows[int(number)] = re.sub(rb"\x1b\[[0-9;?]*[a-zA-Z]", b"", row).decode(
+            "utf-8", "replace"
+        ).strip()
+
+
+def send(keys):
+    os.write(master, keys.encode())
+    read_screen()
+
+
+def click(x, y):
+    send(f"\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m")
+
+
+def find(label):
+    for _ in range(12):
+        for i, row in sorted(rows.items()):
+            if label in row:
+                return i
+        read_screen(0.2)
+    raise AssertionError("Missing " + label)
+
+
+def choose(label, x=4):
+    y = find(label)
+    print("click", label, x, y, flush=True)
+    click(x, y)
+
+
+with tempfile.TemporaryDirectory() as config:
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 114, 0, 0))
+    proc = subprocess.Popen(
+        ["./dist/jinhuan-linux-" + arch, "login"],
+        stdin=slave, stdout=slave, stderr=slave,
+        env=dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=config,
+                 JINHUAN_URL=site, JINHUAN_GRAPHICS="blocks"),
+    )
+    try:
+        read_screen()
+        send("testuser\r")
+        send("demo-local-pass\r")
+        find("消息流")
+        send("g")
+        choose("测试群", 48)
+        click(3, 38)
+        choose("群活动")
+        choose("发起投票")
+        send("下午活动|逛公园|看电影")
+        click(4, 40)
+        choose("投票方式")
+        find("实名投票")
+        choose("确认发布")
+        choose("逛公园")
+        click(4, 4)
+        find("1 票")
+        choose("结束活动")
+        click(4, 4)
+        find("已提前结束")
+        for _ in range(3):
+            send("q")
+        find("消息流")
+        click(3, 38)
+        choose("抽卡 · 奖池")
+        choose("常驻星匣")
+        click(4, 3)
+        choose("抽 1 张")
+        click(4, 4)
+        find("已支付 100")
+        choose("我的记录")
+        find("100 D币")
+        send("\x03")
+        if proc.wait(timeout=3) != 0:
+            raise AssertionError("CLI did not exit normally")
+        print("PTY poll and draw receipts OK")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        os.close(master)
+        os.close(slave)

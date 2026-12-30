@@ -154,16 +154,28 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 		}
 		lines = append(lines, body+muted(fit("回复  "+simple(msg.Reply.Text), w-8)))
 	}
-	if msg.Body != "" {
+	if msg.hasPacket() {
+		links[len(lines)] = []region{{image.Rect(5, 0, w-3, 1), target{msg.ID, 0, "packet"}}}
+		lines = append(lines, body+gold(fit("[查看红包] "+simple(msg.packetTitle()), w-8)))
+	} else if msg.Body != "" {
 		for _, s := range strings.Split(ansi.Hardwrap(simple(msg.Body), w-8, true), "\n") {
 			lines = append(lines, body+light(s))
 		}
 	}
+	if msg.System == "chat_poll" || msg.System == "chat_rollcall" {
+		label, kind := "[参与投票]", "polls"
+		if msg.System == "chat_rollcall" {
+			label, kind = "[查看接龙]", "rollcalls"
+		}
+		links[len(lines)] = []region{{image.Rect(5, 0, 5+ansi.StringWidth(label), 1), target{msg.ID, 0, kind}}}
+		lines = append(lines, body+sky(label))
+	}
 	if msg.Expired {
 		lines = append(lines, body+muted("附件已过期"))
 	}
-	for _, a := range msg.Media {
+	for i, a := range msg.Media {
 		if a.K == "f" {
+			links[len(lines)] = []region{{image.Rect(5, 0, w-3, 1), target{msg.ID, i, "file"}}}
 			lines = append(lines, body+sky("文件  ")+simple(a.N))
 		}
 	}
@@ -406,7 +418,16 @@ func (m *model) View() string {
 	if m.status != "" {
 		divider = gold("       " + simple(m.status))
 	}
-	if m.input.Value() != "" || r.file != nil {
+	hasDraft := m.input.Value() != "" || r.file != nil
+	if r.ahead || m.scroll > 0 || r.selected != 0 && r.current() < len(r.messages)-1 {
+		x := w - 9
+		if hasDraft {
+			x -= 8
+		}
+		m.targets = append(m.targets, region{image.Rect(x, len(lines), x+6, len(lines)+1), target{action: "latest"}})
+		divider = fit(divider, x) + sky("[最新]")
+	}
+	if hasDraft {
 		x := w - 9
 		m.targets = append(m.targets, region{image.Rect(x, len(lines), x+6, len(lines)+1), target{action: "send"}})
 		divider = fit(divider, x) + mint("[发送]")

@@ -18,7 +18,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.6.0"
+const version = "0.7.0"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -406,6 +406,7 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.siteInput()
 		}
 	case tea.WindowSizeMsg:
+		m.pressedPanel = nil
 		m.down = target{}
 		m.dragging = false
 		m.w, m.h = windowBounds(v.Width, v.Height)
@@ -595,6 +596,7 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.mouse(v)
 		}
 	case tea.KeyMsg:
+		m.pressedPanel = nil
 		return m, m.handleKey(v)
 	default:
 		var cmd tea.Cmd

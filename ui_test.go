@@ -211,6 +211,7 @@ func TestClickableMenusAndBounds(t *testing.T) {
 	press := func(x, y int) {
 		m.View()
 		m.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: x, Y: y})
+		m.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease, X: x, Y: y})
 	}
 	press((m.w-54)/2+2, (m.h-15)/2+6)
 	if m.mode != "demo" {
@@ -245,6 +246,25 @@ func TestClickableMenusAndBounds(t *testing.T) {
 		press(m.w-5, 0)
 		if m.page != nil {
 			t.Fatal("return button missed")
+		}
+	}
+}
+
+func TestLatestPreservesDraft(t *testing.T) {
+	m := newModel(context.Background(), defaultSite, "demo")
+	for _, w := range []int{38, 75, 110} {
+		m.Update(tea.WindowSizeMsg{Width: w, Height: 18})
+		m.room().selected = 119448
+		m.input.SetValue("未发送")
+		m.View()
+		latest := findButton(t, m, "latest", 0, 0)
+		send := findButton(t, m, "send", 0, 0)
+		if latest.X+6 > send.X {
+			t.Fatal("overlapping buttons")
+		}
+		clickAt(m, latest)
+		if m.room().selected != 0 || m.input.Value() != "未发送" || m.sending {
+			t.Fatal("latest changed draft")
 		}
 	}
 }

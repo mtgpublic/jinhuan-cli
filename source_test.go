@@ -19,7 +19,7 @@ func TestTerminalSite(t *testing.T) {
 	if !strings.HasPrefix(site, "http://127.0.0.1:") {
 		t.Skip("local fixture only")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 	c := passwordLogin(ctx, site, "testuser", "demo-local-pass")
 	if c.err != nil {
@@ -145,7 +145,23 @@ func TestTerminalSite(t *testing.T) {
 	frame(m.siteKey(tea.KeyMsg{Type: tea.KeyEsc}))
 	click(".cm-compose [title=抽卡]")
 	wait("document.querySelector('.ic-dialog')")
+	if os.Getenv("JH_TEST_PEER_SITE") == site {
+		before := walletBalance(t, m)
+		click(".ic-dialog .ic-card-back")
+		wait("document.querySelector('.ic-result-grid')")
+		after := walletBalance(t, m)
+		if after >= before || after < before-100 {
+			t.Fatal("unexpected site draw cost", before, after)
+		}
+		click(".ic-tabs button:nth-child(4)")
+		wait("document.querySelector('.ic-record-controls')")
+	}
 	frame(m.siteKey(tea.KeyMsg{Type: tea.KeyEsc}))
+	// Reopening the group can restore a read position above newer messages.
+	if eval("String(!!document.querySelector('.cm-fab-down:not([hidden])')?.getClientRects().length)") == "true" {
+		click(".cm-fab-down")
+		wait("!document.querySelector('.cm-fab-down:not([hidden]):not(.back)')")
+	}
 	click(".cm-compose [contenteditable=true]")
 	body := fmt.Sprintf("点击测试%d", time.Now().UnixNano())
 	frame(m.siteKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(body)}))

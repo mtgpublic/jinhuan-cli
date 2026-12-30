@@ -41,7 +41,9 @@ func (m *model) mainMenu() tea.Cmd {
 	})
 	p.add("群设置 · 置顶与通知", m.settings)
 	p.add("群活动 · 投票与接龙", m.activities)
-	p.add("红包记录", func() tea.Cmd { return m.listGroup("redpacks", "红包记录", 0) })
+	p.add("红包记录 · 群红包袋", m.packets)
+	p.add("发红包", m.createPacket)
+	p.add("抽卡 · 奖池与记录", m.cards)
 	p.add("BOT 空间", func() tea.Cmd { return m.botSpace(0) })
 	p.add("欢欢助手 · 填入聊天指令", func() tea.Cmd { m.input.CursorStart(); return m.insert("@@ ") })
 	p.add("更多源站功能 · 独立网页", m.webMenu)
@@ -194,9 +196,6 @@ func (m *model) listGroup(kind, title string, before int) tea.Cmd {
 			p.add(label, func() tea.Cmd {
 				if kind == "files" {
 					return m.confirm("下载 "+x.N+"？", func() tea.Cmd { return m.download(x.U, x.N) })
-				}
-				if strings.HasPrefix(kind, "activities?kind=") {
-					return m.activity(strings.TrimPrefix(kind, "activities?kind="), id)
 				}
 				return m.jump(id)
 			})

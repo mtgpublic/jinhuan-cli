@@ -107,6 +107,19 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		m.dragging = false
 		if clicked.action != "" && clicked == m.hit(v.X, v.Y) && image.Pt(v.X, v.Y) == m.origin {
 			switch clicked.action {
+			case "packet":
+				return m.openPacket(clicked.id)
+			case "polls", "rollcalls":
+				return m.activity(clicked.action, clicked.id)
+			case "file":
+				for _, msg := range m.room().messages {
+					if msg.ID == clicked.id && !msg.Deleted && clicked.index < len(msg.Media) {
+						a := msg.Media[clicked.index]
+						if a.K == "f" && m.s != nil {
+							return m.confirm("下载 "+a.N+"？", func() tea.Cmd { return m.download(a.U, a.N) })
+						}
+					}
+				}
 			case "jump":
 				return m.jump(clicked.id)
 			case "replies":
@@ -114,6 +127,8 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 			case "draftReveal":
 				m.draftShown = m.room().file
 				return nil
+			case "latest":
+				return m.latest()
 			case "more":
 				return m.mainMenu()
 			case "send":
@@ -179,7 +194,7 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		if v.Y == 0 {
 			return m.key(tea.KeyMsg{Type: tea.KeyTab})
 		}
-		if hit := m.hit(v.X, v.Y); hit.action == "more" || hit.action == "send" || hit.action == "draftReveal" {
+		if hit := m.hit(v.X, v.Y); hit.action == "latest" || hit.action == "more" || hit.action == "send" || hit.action == "draftReveal" {
 			m.down = hit
 			m.origin = image.Pt(v.X, v.Y)
 			return nil

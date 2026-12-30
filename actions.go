@@ -49,7 +49,10 @@ func (m *model) messageMenu(msg message, index int) tea.Cmd {
 	if msg.Reply != nil && msg.Reply.ID > 0 {
 		p.add("跳到原消息", func() tea.Cmd { return m.jump(msg.Reply.ID) })
 	}
-	if msg.System == "" && (len(msg.Redpack) == 0 || string(msg.Redpack) == "null") {
+	if msg.hasPacket() {
+		p.add("查看红包", func() tea.Cmd { return m.openPacket(id) })
+	}
+	if msg.System == "" && !msg.hasPacket() {
 		p.add("收藏消息", func() tea.Cmd {
 			if m.s == nil {
 				m.favorites = slices.DeleteFunc(m.favorites, func(x message) bool { return x.ID == id })

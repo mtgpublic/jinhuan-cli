@@ -27,11 +27,13 @@ type panel struct {
 	reveal    bool
 }
 type menus struct {
-	page       *panel
-	pending    bool
-	favorites  []message
-	stickers   []sticker
-	contextPic int
+	page                     *panel
+	pressedPanel             *panel
+	pressX, pressY, pressTop int
+	pending                  bool
+	favorites                []message
+	stickers                 []sticker
+	contextPic               int
 }
 type complete struct {
 	apply func() tea.Cmd
@@ -61,6 +63,9 @@ func (m *model) confirm(title string, fn func() tea.Cmd) tea.Cmd {
 	p := m.show(title)
 	p.add("取消", func() tea.Cmd { m.page = p.back; return nil })
 	p.add("确认", fn)
+	if ansi.StringWidth(simple(title)) > m.w-10 {
+		m.detailRows(p, title)
+	}
 	return nil
 }
 
@@ -104,7 +109,7 @@ func (m *model) panelView() string {
 		p.field.Width = w - 7
 		p.field.SetCursor(p.field.Position())
 		lines = append(lines, "", " "+p.field.View())
-		hint = " Enter 确认   Esc 返回"
+		hint = " [确认]   Enter 确认   Esc 返回"
 	} else {
 		n := h - 4
 		p.top = max(0, min(p.pick, max(p.top, p.pick-n+1)))
@@ -190,10 +195,24 @@ func (m *model) panelKey(k tea.KeyMsg) tea.Cmd {
 	return nil
 }
 func (m *model) panelMouse(v tea.MouseMsg) tea.Cmd {
-	if m.w < 38 || m.h < 10 || v.X < 0 || v.X >= m.w-1 || v.Action != tea.MouseActionPress {
+	p := m.page
+	prev := m.pressedPanel
+	m.pressedPanel = nil
+	if m.w < 38 || m.h < 10 || v.X < 0 || v.X >= m.w-1 || v.Y < 0 || v.Y >= m.h {
 		return nil
 	}
-	p := m.page
+	if v.Action == tea.MouseActionRelease {
+		if prev != p || m.pressX != v.X || m.pressY != v.Y || m.pressTop != p.top {
+			return nil
+		}
+		v.Button = tea.MouseButtonLeft
+	} else if v.Action != tea.MouseActionPress {
+		return nil
+	} else if v.Button == tea.MouseButtonLeft {
+		m.pressedPanel = p
+		m.pressX, m.pressY, m.pressTop = v.X, v.Y, p.top
+		return nil
+	}
 	switch v.Button {
 	case tea.MouseButtonWheelDown:
 		if p.field == nil {
@@ -204,12 +223,15 @@ func (m *model) panelMouse(v tea.MouseMsg) tea.Cmd {
 			return m.panelKey(tea.KeyMsg{Type: tea.KeyUp})
 		}
 	case tea.MouseButtonLeft:
+		if p.field != nil && v.Y == m.h-1 && v.X >= 1 && v.X < 7 {
+			return m.panelKey(tea.KeyMsg{Type: tea.KeyEnter})
+		}
 		if v.Y == 0 && v.X >= m.w-8 && v.X < m.w-2 {
 			m.page = p.back
 			return nil
 		}
 		i := v.Y - 2 + p.top
-		if p.field == nil && i >= 0 && i < len(p.rows) && v.Y < m.h-2 && v.X < 2+ansi.StringWidth(simple(p.rows[i].label)) {
+		if p.field == nil && v.Y >= 2 && i >= 0 && i < len(p.rows) && v.Y < m.h-2 && v.X < 2+ansi.StringWidth(simple(p.rows[i].label)) {
 			p.pick = i
 			return m.panelKey(tea.KeyMsg{Type: tea.KeyEnter})
 		}
