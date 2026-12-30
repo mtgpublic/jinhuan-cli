@@ -46,14 +46,26 @@ def click(x, y):
 def find(label):
     for _ in range(12):
         for i, row in sorted(rows.items()):
-            if label in row and (label != "确认发送" or i > 2):
+            if label in row:
                 return i
         read_screen(0.2)
     raise AssertionError("Missing " + label)
 
 
 def choose(label, x=4):
-    y = find(label)
+    # Scroll the menu itself when the option is outside the visible rows.
+    for _ in range(36):
+        top = next((n for n, row in rows.items() if "[关闭] [返回]" in row), None)
+        if top is None or any(label in row for n, row in rows.items() if n > top):
+            break
+        os.write(master, f"\x1b[<65;4;{top+2}M".encode())
+        read_screen(0.1)
+    if label == "测试群":
+        top = find("选择群聊")
+    if top is not None:
+        y = next(i for i, row in rows.items() if i > top and label in row)
+    else:
+        y = find(label)
     print("click", label, x, y, flush=True)
     click(x, y)
 
@@ -87,9 +99,9 @@ with tempfile.TemporaryDirectory() as config:
         choose("出题 · 无奖励")
         choose("相关度")
         send("苹果")
-        click(4, 40)
+        choose("[确认]")
         send("水果")
-        click(4, 40)
+        choose("[确认]")
         choose("立即发起")
         choose("确认发送")
         find("追加线索")
@@ -99,15 +111,15 @@ with tempfile.TemporaryDirectory() as config:
         choose("群活动")
         choose("发起投票")
         send("下午活动|逛公园|看电影")
-        click(4, 40)
+        choose("[确认]")
         choose("投票方式")
         find("实名投票")
         choose("确认发布")
         choose("逛公园")
-        click(4, 4)
+        click(4, find("[关闭] [返回]") + 3)
         find("1 票")
         choose("结束活动")
-        click(4, 4)
+        click(4, find("[关闭] [返回]") + 3)
         find("已提前结束")
         for _ in range(3):
             send("q")
@@ -115,9 +127,9 @@ with tempfile.TemporaryDirectory() as config:
         click(3, 38)
         choose("抽卡 · 奖池")
         choose("常驻星匣")
-        click(4, 3)
+        click(4, find("[关闭] [返回]") + 2)
         choose("抽 1 张")
-        click(4, 4)
+        click(4, find("[关闭] [返回]") + 3)
         find("已支付 100")
         choose("我的记录")
         find("100 D币")

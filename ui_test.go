@@ -60,8 +60,8 @@ func TestResizeAndMenu(t *testing.T) {
 	m.room().selected = 0
 	m.Update(tea.WindowSizeMsg{Width: 110, Height: 38})
 	m.key(tea.KeyMsg{Type: tea.KeyTab})
-	if s := m.View(); strings.Count(s, "选择群聊") != 1 || strings.Contains(s, "消息流") {
-		t.Fatal("menu should replace chat")
+	if s := m.View(); strings.Count(s, "选择群聊") != 1 || !strings.Contains(s, "分享三张风景画") {
+		t.Fatal("group picker should preserve chat above it")
 	}
 	m.key(tea.KeyMsg{Type: tea.KeyDown})
 	m.key(tea.KeyMsg{Type: tea.KeyEnter})
@@ -221,7 +221,7 @@ func TestClickableMenusAndBounds(t *testing.T) {
 		m.Update(tea.WindowSizeMsg{Width: wh[0], Height: wh[1]})
 		m.menu = true
 		_, n := m.menuPage()
-		top := (m.h-n-6)/2 + 3
+		top := m.groupMenuTop(n) + 2
 		first := m.g
 		press(0, top+1)
 		if first != m.g {
@@ -234,16 +234,16 @@ func TestClickableMenusAndBounds(t *testing.T) {
 		}
 		ran := false
 		m.confirm("确认操作", func() tea.Cmd { ran = true; return nil })
-		press(m.w-3, 3)
-		press(1, 0)
+		press(m.w-3, m.panelTop()+3)
+		press(1, m.panelTop())
 		if ran || m.page == nil {
 			t.Fatal("empty space activated a button")
 		}
-		press(3, 3)
+		press(3, m.panelTop()+3)
 		if !ran {
 			t.Fatal("confirmation missed")
 		}
-		press(m.w-5, 0)
+		press(m.w-5, m.panelTop())
 		if m.page != nil {
 			t.Fatal("return button missed")
 		}

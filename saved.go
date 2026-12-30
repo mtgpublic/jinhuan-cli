@@ -27,46 +27,58 @@ func (m *model) addSticker(id, index int, u string) tea.Cmd {
 		}
 		return m.finish("已添加到表情包")
 	}
-	return m.action("POST", msgPath(id)+"/sticker", dict{"index": index}, "已添加到表情包")
+	var out struct{ Item sticker }
+	return m.request("POST", msgPath(id)+"/sticker", dict{"index": index}, &out, func() tea.Cmd {
+		m.finish("已添加到表情包")
+		st := out.Item
+		if st.ID != id || st.Index != index || !safeImage(st.URL) {
+			return nil
+		}
+		m.updateSticker(st, true)
+		s := m.s
+		if m.masked || s.disk == nil {
+			return nil
+		}
+		return func() tea.Msg {
+			s.savedThumb(st.URL)
+			return nil
+		}
+	})
 }
-func (m *model) stickerList() tea.Cmd {
-	var out struct{ Items []sticker }
-	apply := func() tea.Cmd {
-		p := m.show("收藏的表情 · 选择预览")
-		for _, st := range out.Items {
-			label := fmt.Sprintf("#%d  第 %d 张", st.ID, st.Index+1)
-			if st.Animated {
-				label += " · GIF"
-			}
+func (m *model) fillStickers(p *panel, items []sticker) tea.Cmd {
+	pick := 0
+	list := false
+	if p.grid != nil && len(p.grid.items) > 0 {
+		prior := p.grid.items[p.pick]
+		pick = max(0, slices.IndexFunc(items, func(x sticker) bool { return x.ID == prior.ID && x.Index == prior.Index }))
+		list = p.grid.list
+	}
+	p.rows = nil
+	p.grid = nil
+	p.pick = 0
+	p.top = 0
+	for _, st := range items {
+		label := fmt.Sprintf("#%d  第 %d 张", st.ID, st.Index+1)
+		if st.Animated {
+			label += " · GIF"
+		}
+		if st.Unavailable {
+			label += " · 已失效"
+		}
+		p.add(label, func() tea.Cmd {
+			detail := m.show(label)
+			detail.add("移除收藏", func() tea.Cmd { return m.removeSticker(st) })
 			if st.Unavailable {
-				label += " · 已失效"
+				return nil
 			}
-			p.add(label, func() tea.Cmd {
-				detail := m.show(label)
-				detail.add("移除收藏", func() tea.Cmd { return m.removeSticker(st) })
-				if st.Unavailable {
-					return nil
-				}
-				var fresh struct{ Item sticker }
-				load := func() tea.Cmd { return m.loadSaved(detail, fresh.Item.URL, true) }
-				if m.s == nil {
-					fresh.Item = st
-					return load()
-				}
-				return m.request("GET", st.path(), nil, &fresh, load)
-			})
-		}
-		if len(out.Items) > 0 {
-			p.grid = &stickerGrid{items: slices.Clone(out.Items)}
-			return m.gridPage(0)
-		}
+			return m.previewSaved(detail, st)
+		})
+	}
+	if len(items) == 0 {
 		return nil
 	}
-	if m.s == nil {
-		out.Items = m.stickers
-		return apply()
-	}
-	return m.request("GET", "/api/chat/stickers", nil, &out, apply)
+	p.grid = &stickerGrid{items: slices.Clone(items), list: list}
+	return m.gridPageFor(p, pick)
 }
 func (m *model) loadSaved(p *panel, u string, stage bool) tea.Cmd {
 	if !safeImage(u) {

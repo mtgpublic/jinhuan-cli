@@ -20,7 +20,7 @@ func packClick(t *testing.T, m *model, x, y int, b tea.MouseButton) {
 	t.Helper()
 	m.View()
 	for _, act := range []tea.MouseAction{tea.MouseActionPress, tea.MouseActionRelease} {
-		_, cmd := m.Update(tea.MouseMsg{Action: act, Button: b, X: x, Y: y})
+		_, cmd := m.Update(tea.MouseMsg{Action: act, Button: b, X: x, Y: m.panelTop() + y})
 		runCmd(t, m, cmd)
 	}
 }
@@ -101,10 +101,10 @@ func TestPackGrid(t *testing.T) {
 		if m.page == nil || !m.page.pack.revealed[keys[2]] {
 			t.Fatal("mask inserted emoji")
 		}
-		m.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, X: 3, Y: 4})
+		m.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, X: 3, Y: m.panelTop() + 4})
 		_, cmd := m.Update(tea.WindowSizeMsg{Width: 38, Height: 10})
 		runCmd(t, m, cmd)
-		m.Update(tea.MouseMsg{Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft, X: 3, Y: 4})
+		m.Update(tea.MouseMsg{Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft, X: 3, Y: m.panelTop() + 4})
 		if m.page == nil {
 			t.Fatal("click survived resize")
 		}
@@ -185,7 +185,7 @@ func verifyPackPages(t *testing.T, m *model, size int) {
 		if g.page == len(g.pages)-1 {
 			break
 		}
-		_, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, X: 4, Y: 5})
+		_, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, X: 4, Y: m.panelTop() + 5})
 		runCmd(t, m, cmd)
 	}
 	if count != len(g.keys) {
@@ -260,7 +260,7 @@ func TestOtherEmojiPacks(t *testing.T) {
 	}
 	t.Log("previewed using local fixtures", keys)
 	m.emojis = nil
-	lines, links := m.block(message{ID: 7, Reactions: []reaction{{Emoji: "paiju:kick", Count: 2}}}, 80, 32, false)
+	lines, links, _ := m.block(message{ID: 7, Reactions: []reaction{{Emoji: "paiju:kick", Count: 2}}}, 80, 32, false)
 	if !strings.Contains(strings.Join(lines, ""), "踢 2") || len(links[2]) < 1 || links[2][0].action != "rx:paiju:kick" {
 		t.Fatal(lines, links)
 	}

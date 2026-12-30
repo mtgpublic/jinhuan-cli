@@ -10,6 +10,8 @@ import (
 )
 
 type interaction struct {
+	bodyRows         []bodyLine
+	selection        *textSelection
 	hits             []int
 	dragging         bool
 	dragY, contextID int
@@ -48,6 +50,10 @@ func (m *model) contextKey(key string) tea.Cmd {
 			continue
 		}
 		switch key {
+		case "c":
+			if msg.Body != "" {
+				return m.copyText(msg.Body)
+			}
 		case "e", "m":
 			return m.messageMenu(msg, m.contextPic)
 		case "r", "enter":
@@ -88,7 +94,15 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 			return nil
 		}
 		start, count := m.menuPage()
-		top := max(0, (m.h-count-6)/2) + 3
+		top := m.groupMenuTop(count) + 2
+		if v.Y < top-2 {
+			if v.Button == tea.MouseButtonWheelUp {
+				return m.moveRows(3)
+			}
+			if v.Button == tea.MouseButtonWheelDown {
+				return m.moveRows(-3)
+			}
+		}
 		switch v.Button {
 		case tea.MouseButtonWheelUp:
 			m.choice = max(0, m.choice-1)
@@ -103,6 +117,11 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 			m.menu = false
 		}
 		return nil
+	}
+	if m.selection != nil {
+		if handled, cmd := m.selectionMouse(v); handled {
+			return cmd
+		}
 	}
 	if v.Action == tea.MouseActionRelease {
 		clicked := m.down
@@ -175,16 +194,10 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 			case "latest":
 				m.status = ""
 				return m.latest()
-			case "emojiPicker":
-				return m.emojiMenu(message{})
-			case "savedEmoji":
-				return m.myEmoji()
-			case "stickerList":
-				return m.stickerList()
+			case "emojiPicker", "savedEmoji", "stickerList", "more":
+				return m.shortcut(clicked.action)
 			case "updateClient":
 				return m.updatesMenu()
-			case "more":
-				return m.mainMenu()
 			case "send":
 				return m.submit()
 			case "play":
@@ -224,6 +237,9 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 	m.down = target{}
 	if m.contextID != 0 {
 		if v.Button == tea.MouseButtonLeft && v.Y == m.menuY-1 {
+			if v.X >= 14 && v.X < 26 && m.canCopyBody() {
+				return m.contextKey("c")
+			}
 			return m.contextKey("e")
 		}
 		if v.Button == tea.MouseButtonLeft && v.Y == m.menuY && v.X >= 0 && v.X < 36 {
@@ -261,7 +277,7 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		if v.Y == 0 {
 			return m.key(tea.KeyMsg{Type: tea.KeyTab})
 		}
-		if hit := m.hit(v.X, v.Y); hit.action == "latest" || hit.action == "more" || hit.action == "send" || hit.action == "draftReveal" || hit.action == "draftMenu" {
+		if hit := m.hit(v.X, v.Y); hit.action == "emojiPicker" || hit.action == "savedEmoji" || hit.action == "stickerList" || hit.action == "latest" || hit.action == "more" || hit.action == "send" || hit.action == "draftReveal" || hit.action == "draftMenu" {
 			m.down = hit
 			m.origin = image.Pt(v.X, v.Y)
 			return nil
@@ -289,6 +305,11 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 			m.contextPic = hit.index
 		}
 	case tea.MouseButtonLeft:
+		if y < len(m.bodyRows) && m.bodyRows[y].contains(v.X) {
+			pt := image.Pt(v.X, y)
+			m.selection = &textSelection{rows: m.bodyRows, start: pt, dragging: true}
+			return nil
+		}
 		m.dragging = true
 		m.dragY = v.Y
 		m.origin = image.Pt(v.X, v.Y)
@@ -308,7 +329,7 @@ func (m *model) moveRows(delta int) tea.Cmd {
 	frames := m.frames
 	defer func() { m.frames = frames }()
 	height := func(i int) int {
-		block, _ := m.block(r.messages[i], m.w, max(3, len(m.hits)), false)
+		block, _, _ := m.block(r.messages[i], m.w, max(3, len(m.hits)), false)
 		return len(block)
 	}
 	off := min(m.scroll, height(i)-1) + delta
@@ -449,7 +470,11 @@ func (m *model) overlay(lines []string, bottom int) {
 	m.visible = nil
 	if m.contextID != 0 {
 		m.menuY = bottom - 1
-		lines[m.menuY-1] = muted(fmt.Sprintf(" [E 更多操作]  消息 #%d", m.contextID))
+		copyLabel := ""
+		if m.canCopyBody() {
+			copyLabel = sky("[C 复制全文] ")
+		}
+		lines[m.menuY-1] = muted(" [E 更多操作] ") + copyLabel + muted(fmt.Sprintf("#%d", m.contextID))
 		lines[m.menuY] = active(fit(" r 回复", 12)) + sky(fit(" a @发送者", 12)) + gold(fit(" 1 +1复读", 12))
 	} else if m.mention {
 		list := m.matches()

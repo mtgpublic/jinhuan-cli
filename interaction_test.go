@@ -73,6 +73,7 @@ func TestScrollAndDrag(t *testing.T) {
 	}
 }
 func TestRestoreHistory(t *testing.T) {
+	testLocalDir(t)
 	dir := t.TempDir()
 	for _, k := range []string{"XDG_CONFIG_HOME", "AppData", "HOME"} {
 		t.Setenv(k, dir)

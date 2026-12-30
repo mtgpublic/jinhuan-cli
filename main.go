@@ -17,7 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.13.0"
+const version = "0.14.0"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -35,7 +35,8 @@ type room struct {
 	since           int64
 }
 type model struct {
-	preload *packDownload
+	stickerGeneration int
+	preload           *packDownload
 	maintenance
 	player                  *player
 	bot, botManage          bool
@@ -484,6 +485,8 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.nextSticker()
 	case packReady:
 		return m, m.packLoaded(v)
+	case stickerSync:
+		return m, m.syncStickers(v)
 	case stickerReady:
 		return m, m.gridReady(v)
 	case clipResult:
@@ -500,6 +503,7 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.siteInput()
 		}
 	case tea.WindowSizeMsg:
+		m.selection = nil
 		if m.page != nil && m.page.editor != nil {
 			m.page.editor.dragging = false
 		}
@@ -513,6 +517,9 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.input.SetCursor(m.input.Position())
 		for p := m.page; p != nil; p = p.back {
+			if p.grid != nil {
+				return m, m.gridPageFor(p, p.pick)
+			}
 			if p.pack != nil {
 				return m, m.packPage(p, p.pick)
 			}
@@ -533,6 +540,9 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.mode = "chat"
 		m.s = v.s
+		if endpoint := os.Getenv("JINHUAN_STICKER_CACHE"); endpoint != "" {
+			m.s.cacheOrigin, _ = originOf(endpoint)
+		}
 		m.groups = v.groups
 		m.g = v.groups[0].ID
 		m.openPositions()
@@ -563,6 +573,7 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 				m.contextID = 0
 				m.mention = false
 				m.stopPlayback()
+				m.selection = nil
 				m.room().members = nil
 				m.shown = nil
 				m.room().messages = nil
@@ -707,7 +718,7 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 				return m, m.siteMouse(v)
 			}
 			if m.page != nil {
-				return m, m.panelMouse(v)
+				return m, m.popupMouse(v)
 			}
 			return m, m.mouse(v)
 		}
@@ -969,13 +980,13 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		case "w", "W":
 			return m.enterSite()
 		case "m", "M":
-			return m.mainMenu()
+			return m.shortcut("more")
 		case "/":
 			return m.searchBox()
 		case "f", "F":
 			return m.savedList("")
 		case "s", "S":
-			return m.stickerList()
+			return m.shortcut("stickerList")
 		case "e", "E":
 			if i >= 0 {
 				return m.messageMenu(r.messages[i], 0)
@@ -1150,6 +1161,8 @@ func run() error {
 	mode := "start"
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "cache-server":
+			return serveStickers(site)
 		case "login", "chat":
 			mode = "name"
 		case "web":
@@ -1160,7 +1173,7 @@ func run() error {
 			fmt.Println(version)
 			return nil
 		default:
-			fmt.Println("jinhuan [login | web | demo | --version]")
+			fmt.Println("jinhuan [login | web | demo | cache-server | --version]")
 			return nil
 		}
 	}

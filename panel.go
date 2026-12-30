@@ -33,6 +33,7 @@ type panel struct {
 	reveal     bool
 }
 type menus struct {
+	sheetAction              string
 	packCache                packPictures
 	emojis                   *emojiCatalog
 	page                     *panel
@@ -108,7 +109,7 @@ func (m *model) report(err error) tea.Cmd {
 	}
 	return nil
 }
-func (m *model) panelView() string {
+func (m *model) panelRows() []string {
 	p := m.page
 	if p.pack != nil {
 		return m.packView(p)
@@ -119,8 +120,8 @@ func (m *model) panelView() string {
 	if p.editor != nil {
 		p.editor.bounds = image.Rectangle{}
 	}
-	w, h := m.w, m.h
-	lines := []string{between(mint(" "+simple(p.title)), sky("[返回] "), w-1), line(strings.Repeat("─", w-1))}
+	w, h := m.w, m.panelHeight(p)
+	lines := []string{m.panelTitle(p, mint(" "+simple(p.title))), line(strings.Repeat("─", w-1))}
 	hint := " ↑↓ 选择   Enter 打开   Esc 返回"
 	if p.field != nil {
 		p.field.Width = w - 7
@@ -143,7 +144,7 @@ func (m *model) panelView() string {
 		if len(p.rows) > n {
 			hint = fmt.Sprintf(" %d/%d  ↑↓ 选择   Esc 返回", p.pick+1, len(p.rows))
 		}
-		if p.image != nil && len(lines) < h-3 {
+		if p.image != nil && len(lines) < h-2 {
 			if m.masked && !p.reveal {
 				lines = append(lines, " [图片已遮罩 · 点击揭开]")
 			} else {
@@ -165,12 +166,12 @@ func (m *model) panelView() string {
 	for len(lines) < h-2 {
 		lines = append(lines, "")
 	}
-	m.paint(lines)
+
 	info := p.info
 	if m.pending {
 		info = "处理中…"
 	}
-	return screen(append(lines, gold(" "+simple(info)), muted(hint)), w, h)
+	return append(lines, gold(" "+simple(info)), muted(hint))
 }
 func (m *model) panelKey(k tea.KeyMsg) tea.Cmd {
 	p := m.page
@@ -208,9 +209,9 @@ func (m *model) panelKey(k tea.KeyMsg) tea.Cmd {
 	case "down", "j":
 		p.pick++
 	case "pgup":
-		p.pick -= m.h - 4
+		p.pick -= m.panelHeight(p) - 4
 	case "pgdown":
-		p.pick += m.h - 4
+		p.pick += m.panelHeight(p) - 4
 	case "home":
 		p.pick = 0
 	case "end":
@@ -254,7 +255,7 @@ func (m *model) panelMouse(v tea.MouseMsg) tea.Cmd {
 	switch v.Button {
 	case tea.MouseButtonRight:
 		i := v.Y - 2 + p.top
-		if p.alternate != nil && v.Y >= 2 && v.Y < m.h-2 && i < len(p.rows) && v.X < 2+ansi.StringWidth(simple(p.rows[i].label)) {
+		if p.alternate != nil && v.Y >= 2 && v.Y < m.panelHeight(p)-2 && i < len(p.rows) && v.X < 2+ansi.StringWidth(simple(p.rows[i].label)) {
 			p.pick = i
 			return p.alternate(i)
 		}
@@ -267,18 +268,18 @@ func (m *model) panelMouse(v tea.MouseMsg) tea.Cmd {
 			return m.panelKey(tea.KeyMsg{Type: tea.KeyUp})
 		}
 	case tea.MouseButtonLeft:
-		if p.field != nil && v.Y == m.h-1 && v.X >= 1 && v.X < 7 {
+		if p.field != nil && v.Y == m.panelHeight(p)-1 && v.X >= 1 && v.X < 7 {
 			return m.panelKey(tea.KeyMsg{Type: tea.KeyEnter})
 		}
 		if v.Y == 0 && v.X >= m.w-8 && v.X < m.w-2 {
 			return m.backPanel()
 		}
 		i := v.Y - 2 + p.top
-		if p.field == nil && v.Y >= 2 && i >= 0 && i < len(p.rows) && v.Y < m.h-2 && v.X < 2+ansi.StringWidth(simple(p.rows[i].label)) {
+		if p.field == nil && v.Y >= 2 && i >= 0 && i < len(p.rows) && v.Y < m.panelHeight(p)-2 && v.X < 2+ansi.StringWidth(simple(p.rows[i].label)) {
 			p.pick = i
 			return m.panelKey(tea.KeyMsg{Type: tea.KeyEnter})
 		}
-		if p.image != nil && v.Y >= 2+len(p.rows) && v.Y < m.h-2 {
+		if p.image != nil && v.Y >= 2+len(p.rows) && v.Y < m.panelHeight(p)-2 {
 			p.reveal = !p.reveal
 		}
 	}

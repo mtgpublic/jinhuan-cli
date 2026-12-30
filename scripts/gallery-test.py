@@ -38,14 +38,40 @@ def exercise(mode, config):
     def click(x, y, phrase):
         return send(f"\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m".encode(), phrase)
 
+    def row_of(frame, label):
+        cells = re.findall(rb"\x1b\[(\d+);1H\x1b\[2K(.*?)(?=\x1b\[\d+;1H\x1b\[2K|$)", frame, re.S)
+        return next(int(n) for n, row in reversed(cells) if label.encode() in row)
+
+    # Provide a clipboard sink before the Go clipboard package is initialized.
+    sink = os.path.join(config, "clipboard")
+    xclip = os.path.join(config, "xclip")
+    with open(xclip, "w") as script:
+        script.write('#!/bin/sh\ncat > "$JH_CLIP"\n')
+    os.chmod(xclip, 0o700)
     resize(100, 40)
     proc = subprocess.Popen(
         ["./dist/jinhuan-linux-" + arch, "demo"],
         stdin=slave, stdout=slave, stderr=slave,
-        env=dict(os.environ, TERM="xterm-256color", JINHUAN_GRAPHICS=mode, XDG_CONFIG_HOME=config),
+        env=dict(os.environ, PATH=config + os.pathsep + os.environ["PATH"],
+                 WAYLAND_DISPLAY="", JH_CLIP=sink, TERM="xterm-256color", JINHUAN_GRAPHICS=mode, XDG_CONFIG_HOME=config),
     )
     try:
         frame = read_until("消息流")
+        y = row_of(frame, "这张我想留着做壁纸")
+        for copy in ("ctrl", "right", "button"):
+            send(f"\x1b[<0;6;{y}M\x1b[<32;13;{y}M\x1b[<0;13;{y}m".encode(), "[复制]")
+            if copy == "ctrl":
+                send(b"\x03", "已复制")
+            elif copy == "right":
+                send(f"\x1b[<2;8;{y}M\x1b[<2;8;{y}m".encode(), "已复制")
+            else:
+                click(96, 38, "已复制")
+            with open(sink) as result:
+                assert result.read() == "这张我想"
+        send(f"\x1b[<2;8;{y}M\x1b[<2;8;{y}m".encode(), "复制全文")
+        click(18, 36, "已复制")
+        with open(sink) as result:
+            assert result.read() == "这张我想留着做壁纸！"
         marker = b"\x1bP0;1q" if mode == "sixel" else b"38;2;"
         rows = re.findall(rb"\x1b\[(\d+);1H\x1b\[2K(.*?)(?=\x1b\[\d+;1H\x1b\[2K|$)", frame, re.S)
         y = max(int(i) for i, row in rows if marker in row and len(row) > 500)
@@ -61,11 +87,11 @@ def exercise(mode, config):
         read_until("[3/3]")
         send(b"s", "已添加到表情包")
         click(34, 40, "消息流")
-        grid = send(b"s", "收藏的表情")
-        assert marker in grid
-        click(4, 4, "放入输入框")
-        send(b"q", "收藏的表情")
-        click(22, 2, "选择预览")
+        grid = click(16, 38, "收藏的表情")
+        assert marker in grid and "壁纸".encode() in grid
+        click(4, row_of(grid, "[A 上页]") + 1, "放入输入框")
+        grid = send(b"q", "收藏的表情")
+        click(22, row_of(grid, "[A 上页]"), "选择预览")
         send(b"q", "消息流")
         send(b"m", "消息收藏")
         send(b"q", "消息流")
@@ -81,24 +107,20 @@ def exercise(mode, config):
         second = os.path.abspath("assets/dusk.png").encode()
         album = b'"' + path + b'" "' + second + b'"'
         tray = send(b"\x1b[200~" + album + b"\x1b[201~", "待发送 2 个附件")
-        def attachment_row(frame):
-            cells = re.findall(rb"\x1b\[(\d+);1H\x1b\[2K(.*?)(?=\x1b\[\d+;1H\x1b\[2K|$)", frame, re.S)
-            return next(int(n) for n,row in reversed(cells) if "[附件]".encode() in row)
-
-        click(9, attachment_row(tray), "待发送附件")
-        click(4, 3, "局部打码")
-        click(4, 4, "切换方式")
+        menu = click(9, row_of(tray, "[附件]"), "待发送附件")
+        detail = click(4, row_of(menu, "待发送附件") + 2, "局部打码")
+        click(4, row_of(detail, "局部打码"), "切换方式")
         send(b"\x1b[<0;5;8M\x1b[<32;18;12M\x1b[<0;18;12m", "已标记 1 处")
-        click(4, 6, "待发送附件")
-        click(4, 5, "取消全部模糊")
-        click(4, 6, "改为平铺")
-        tray = click(4, 7, "待发送 2 个附件")
-        frame = click(94, attachment_row(tray), "#119451")
+        menu = click(4, 6, "待发送附件")
+        click(4, row_of(menu, "全部模糊"), "取消全部模糊")
+        click(4, row_of(menu, "合成轮播"), "改为平铺")
+        tray = click(4, row_of(menu, "继续输入"), "待发送 2 个附件")
+        frame = click(94, row_of(tray, "[附件]"), "#119451")
         assert path not in frame and second not in frame
         assert "图片已遮罩".encode() in frame
         os.write(master, b"q")
         assert proc.wait(timeout=3) == 0
-        print(mode, "gallery, sticker grid, resize, masking, multi-paste, drag redaction and send passed", flush=True)
+        print(mode, "selection, clipboard, gallery, sticker grid, resize, masking, multi-paste, drag redaction and send passed", flush=True)
     finally:
         if proc.poll() is None:
             proc.kill()

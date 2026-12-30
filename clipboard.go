@@ -17,6 +17,7 @@ import (
 var noPicture = errors.New("剪贴板里没有可用图片，请先复制图片或截图")
 
 type attachment struct {
+	savedSticker  *sticker
 	blur, car     bool
 	original      []byte
 	next          *attachment

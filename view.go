@@ -80,13 +80,16 @@ func (m *model) menuPage() (int, int) {
 	start := m.choice / limit * limit
 	return start, min(limit, len(m.groups)-start)
 }
+func (m *model) groupMenuTop(count int) int {
+	return m.h - count - 4
+}
 func (m *model) groupMenu() string {
 	w, h := m.w, m.h
 	width := min(54, w-6)
 	start, count := m.menuPage()
 	margin := strings.Repeat(" ", (w-width)/2)
-	lines := make([]string, max(0, (h-count-6)/2))
-	lines = append(lines, margin+between(mint("选择群聊"), muted(fmt.Sprintf("%d / %d", m.choice+1, len(m.groups))), width), margin+line(strings.Repeat("─", width)), "")
+	lines := m.aboveSheet(m.groupMenuTop(count))
+	lines = append(lines, margin+between(mint("选择群聊"), muted(fmt.Sprintf("%d / %d", m.choice+1, len(m.groups))), width), margin+line(strings.Repeat("─", width)))
 	for idx := start; idx < start+count; idx++ {
 		g := m.groups[idx]
 		mark := "   "
@@ -108,6 +111,7 @@ func (m *model) groupMenu() string {
 		lines = append(lines, margin+item)
 	}
 	lines = append(lines, "", margin+muted("数字进入   j/k 选择   b/n 翻页   g 返回"))
+	m.paint(lines)
 	return screen(lines, w, h)
 }
 
@@ -130,7 +134,8 @@ func (m *model) photo(pic media, w, h int) []string {
 	}
 	return p.lines(w, h)
 }
-func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][]region) {
+func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][]region, map[int]bodyLine) {
+	var textRows map[int]bodyLine
 	links := map[int][]region{}
 	name := simple(msg.User.label())
 	if name == "" {
@@ -164,9 +169,9 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 			lines[0] += "  " + muted(button.label)
 		}
 	}
-	body := "     "
+	body := bodyIndent
 	if msg.Deleted {
-		return append(lines, body+muted("消息已撤回"), "", ""), links
+		return append(lines, body+muted("消息已撤回"), "", ""), links, nil
 	}
 	if msg.Reply != nil {
 		if msg.Reply.ID > 0 {
@@ -182,8 +187,14 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 			if strings.TrimSpace(part) == "" {
 				return
 			}
-			for _, s := range strings.Split(ansi.Hardwrap(simple(part), w-8, true), "\n") {
-				lines = append(lines, body+light(s))
+			if textRows == nil {
+				textRows = make(map[int]bodyLine)
+			}
+			for _, paragraph := range strings.Split(simple(part), "\n") {
+				for i, s := range strings.Split(ansi.Hardwrap(paragraph, w-8, true), "\n") {
+					textRows[len(lines)] = bodyLine{msg.ID, len(lines), s, i > 0}
+					lines = append(lines, body+light(s))
+				}
 			}
 		}
 		start := 0
@@ -303,10 +314,11 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 	if len(lines) == 2 {
 		lines = append(lines, body+muted("此消息请在网页端查看"))
 	}
-	return append(lines, "", ""), links
+	return append(lines, "", ""), links, textRows
 }
 func (m *model) feed(w, h int) []string {
 	m.hits = make([]int, h)
+	m.bodyRows = make([]bodyLine, h)
 	r := m.room()
 	if len(r.messages) == 0 {
 		label := "还没有消息"
@@ -321,7 +333,7 @@ func (m *model) feed(w, h int) []string {
 	current := r.current()
 	for i := current; i >= 0 && end > 0; i-- {
 		msg := r.messages[i]
-		block, links := m.block(msg, w, h, i == current || msg.ID == m.contextID)
+		block, links, textRows := m.block(msg, w, h, i == current || msg.ID == m.contextID)
 		if i == current {
 			// Include the separator while moving between adjacent messages.
 			endRow := len(block) - 2 - min(m.scroll, len(block)-1)
@@ -344,6 +356,12 @@ func (m *model) feed(w, h int) []string {
 			original := start + n
 			if start > 0 && end >= 3 && n == 0 {
 				original = 0
+			}
+			if text, ok := textRows[original]; ok {
+				m.bodyRows[j] = text
+				if m.selection != nil {
+					visible[n] = m.selection.highlight(text)
+				}
 			}
 			if row != "" {
 				m.hits[j] = msg.ID
@@ -390,6 +408,9 @@ func (m *model) View() string {
 	if m.page != nil {
 		return m.panelView()
 	}
+	if !m.pending {
+		m.sheetAction = ""
+	}
 	if m.menu {
 		return m.groupMenu()
 	}
@@ -405,6 +426,7 @@ func (m *model) View() string {
 			"  r         回复选中消息",
 			"  1 / +     直接复读正文，@ 搜索成员",
 			"  鼠标      点击看图、点击昵称 @、右键菜单",
+			"  复制      拖选正文后按 Ctrl+C 或右键，空白处拖动爬楼",
 			"  y         粘贴图片，也可用 Ctrl+V",
 			"  u         输入本地图片路径",
 			"  v         预览图片，a/d 切图，o 打开原图",
@@ -498,43 +520,7 @@ func (m *model) View() string {
 			}
 		}
 	}
-	if r.file != nil && r.file.source == nil {
-		label = "      " + label
-	}
-	divider := line("──────") + muted(" "+label+" ") + line(strings.Repeat("─", max(0, w-9-ansi.StringWidth(label))))
-	if label == "" {
-		divider = line(strings.Repeat("─", w-1))
-	}
-	if m.status != "" {
-		padding := "       "
-		if r.file != nil && r.file.source == nil {
-			padding += "      "
-		}
-		divider = gold(padding + simple(m.status))
-	}
-	hasDraft := m.input.Value() != "" || r.file != nil
-	if m.readingHistory() {
-		const label = "[回到底部]"
-		width := ansi.StringWidth(label)
-		x := w - 3 - width
-		if hasDraft {
-			x -= 8
-		}
-		m.targets = append(m.targets, region{image.Rect(x, len(lines), x+width, len(lines)+1), target{action: "latest"}})
-		divider = fit(divider, x) + active(label)
-	}
-	if hasDraft {
-		x := w - 9
-		m.targets = append(m.targets, region{image.Rect(x, len(lines), x+6, len(lines)+1), target{action: "send"}})
-		divider = fit(divider, x) + mint("[发送]")
-	}
-	m.targets = append(m.targets, region{image.Rect(0, len(lines), 6, len(lines)+1), target{action: "more"}})
-	divider = sky("[菜单]") + ansi.Cut(divider, 6, w-1)
-	if r.file != nil && r.file.source == nil {
-		m.targets = append(m.targets, region{image.Rect(6, len(lines), 12, len(lines)+1), target{action: "draftMenu"}})
-		divider = sky("[菜单][附件]") + ansi.Cut(divider, 12, w-1)
-	}
-	lines = append(lines, divider)
+	lines = append(lines, m.composerBar(len(lines), label, false))
 	if m.masked && r.file != nil && r.file.source == nil && m.draftShown != r.file {
 		m.targets = append(m.targets, region{image.Rect(3, len(lines), 31, len(lines)+1), target{action: "draftReveal"}})
 	}
@@ -545,13 +531,7 @@ func (m *model) View() string {
 	if hint != "" {
 		lines = append(lines, muted(hint))
 	}
-	draft := " " + muted(">  写点什么…")
-	if m.typing {
-		draft = " " + mint(">") + " " + m.input.View()
-	} else if m.input.Value() != "" {
-		draft = " " + muted(">  ") + light(simple(m.input.Value()))
-	}
-	return screen(append(lines, draft), w, h)
+	return screen(append(lines, m.draftLine()), w, h)
 }
 
 func (m *model) header() string {
@@ -589,13 +569,9 @@ func (m *model) header() string {
 	}
 	if !m.zoom {
 		type button struct{ label, action string }
-		buttons := []button{{"表情", "emojiPicker"}, {"收藏表情", "stickerList"}}
+		var buttons []button
 		if m.w < 64 {
-			buttons[1].label = "收藏"
 			title = sky("# "+simple(g.Name)) + " " + badge
-		}
-		if m.w >= 80 {
-			buttons = append(buttons, button{"我的表情", "savedEmoji"})
 		}
 		if m.installed {
 			buttons = append(buttons, button{"已更新", "updateClient"})

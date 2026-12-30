@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	tea "github.com/charmbracelet/bubbletea"
 	"strings"
 	"testing"
@@ -133,7 +134,8 @@ func TestStickerGridClicks(t *testing.T) {
 	for _, c := range []cellSize{{}, {7, 14}} {
 		m := newModel(context.Background(), defaultSite, "demo")
 		m.cell = c
-		for i := range 13 {
+		capacity := m.gridCapacity()
+		for i := range maxStickerPage + 1 {
 			m.stickers = append(m.stickers, sticker{ID: 100 + i, URL: "/img/demo"})
 		}
 		runCmd(t, m, m.stickerList())
@@ -141,16 +143,16 @@ func TestStickerGridClicks(t *testing.T) {
 			t.Helper()
 			m.View()
 			for _, a := range []tea.MouseAction{tea.MouseActionPress, tea.MouseActionRelease} {
-				_, cmd := m.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, X: x, Y: y, Action: a})
+				_, cmd := m.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, X: x, Y: m.panelTop() + y, Action: a})
 				runCmd(t, m, cmd)
 			}
 		}
 		press(12, 1)
-		if m.page.pick != 12 {
+		if m.page.pick != capacity {
 			t.Fatal("next page")
 		}
 		press(3, 2)
-		panelContains(t, m, "#112", "放入输入框")
+		panelContains(t, m, fmt.Sprintf("#%d", 100+capacity), "放入输入框")
 		m.panelKey(tea.KeyMsg{Type: tea.KeyEsc})
 		press(3, 1)
 		if m.page.pick != 0 {
@@ -159,8 +161,8 @@ func TestStickerGridClicks(t *testing.T) {
 		for _, dims := range [][2]int{{38, 10}, {78, 18}, {111, 40}} {
 			m.Update(tea.WindowSizeMsg{Width: dims[0], Height: dims[1]})
 			sz := m.gridSize()
-			press(1+3*sz.X, 2+2*sz.Y)
-			panelContains(t, m, "#111")
+			press(1+(m.gridCols()-1)*sz.X, 2+2*sz.Y)
+			panelContains(t, m, fmt.Sprintf("#%d", 99+m.gridCapacity()))
 			m.panelKey(tea.KeyMsg{Type: tea.KeyEsc})
 		}
 		runCmd(t, m, m.gridKey("b"))
@@ -179,10 +181,10 @@ func TestStickerGridClicks(t *testing.T) {
 		if !m.page.grid.list {
 			t.Fatal("list")
 		}
-		m.Update(tea.MouseMsg{Button: tea.MouseButtonRight, X: 3, Y: 2})
+		m.Update(tea.MouseMsg{Button: tea.MouseButtonRight, X: 3, Y: m.panelTop() + 2})
 		panelContains(t, m, "移除 #100")
 		choose(t, m, "取消")
-		if len(m.stickers) != 13 {
+		if len(m.stickers) != maxStickerPage+1 {
 			t.Fatal("removed without confirmation")
 		}
 	}

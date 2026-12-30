@@ -60,7 +60,7 @@ func (m *model) packPage(p *panel, pick int) tea.Cmd {
 	g.rows = nil
 	g.pages = []int{0}
 	g.page = 0
-	w, h := max(38, m.w), max(10, m.h)
+	w, h := max(38, m.w), max(7, m.panelHeight(p))
 	g.cols = min(10, max(3, (w-2)/12))
 	g.width = min(22, (w-2)/g.cols)
 	if m.cell.w > 0 && !m.blocks {
@@ -219,7 +219,8 @@ func packCenter(s string, w int) string {
 func (m *model) packStrip(g *packGrid, r *packRow) []string {
 	cols, rows := g.width*(r.end-r.first), r.height-1
 	hd := m.cell.w > 0 && !m.blocks
-	cell := cellSize{2, 2}
+	// picture.lines treats a terminal cell as twice as tall as it is wide.
+	cell := cellSize{2, 4}
 	if hd {
 		cell = m.cell
 	}
@@ -251,10 +252,11 @@ func (m *model) packStrip(g *packGrid, r *packRow) []string {
 	}
 	return r.sheet.lines(cols, rows)
 }
-func (m *model) packView(p *panel) string {
+func (m *model) packView(p *panel) []string {
+	h := m.panelHeight(p)
 	g := p.pack
-	lines := make([]string, m.h)
-	lines[0] = between(mint(" "+simple(p.title))+muted(fmt.Sprintf("   %d/%d 页 · %d 个", g.page+1, len(g.pages), len(g.keys))), sky("[返回] "), m.w-1)
+	lines := make([]string, h)
+	lines[0] = m.panelTitle(p, mint(" "+simple(p.title))+muted(fmt.Sprintf("   %d/%d 页 · %d 个", g.page+1, len(g.pages), len(g.keys))))
 	g.buttons = nil
 	bar := " "
 	button := func(label, key string) {
@@ -352,26 +354,26 @@ func (m *model) packView(p *panel) string {
 		if m.masked && !g.revealed[k] && platformKey.MatchString(k) {
 			action = "揭开"
 		}
-		lines[m.h-2] = mint(" "+simple(m.packLabel(k))) + muted(fmt.Sprintf("  ·  %d/%d   点击%s", p.pick+1, len(g.keys), action))
+		lines[h-2] = mint(" "+simple(m.packLabel(k))) + muted(fmt.Sprintf("  ·  %d/%d   点击%s", p.pick+1, len(g.keys), action))
 	}
 	if p.info != "" {
-		lines[m.h-2] = gold(" " + p.info)
+		lines[h-2] = gold(" " + p.info)
 	}
 	if m.pending {
-		lines[m.h-2] = gold(" 正在提交…")
+		lines[h-2] = gold(" 正在提交…")
 	}
-	lines[m.h-1] = muted(" 右键预览   A/D 翻页   P 置顶   R 重试   B 遮罩")
+	lines[h-1] = muted(" 右键预览   A/D 翻页   P 置顶   R 重试   B 遮罩")
 	if m.s != nil && m.s.disk != nil && (m.preload != nil || slices.ContainsFunc(g.keys, platformKey.MatchString)) {
 		label := "[缓存整包]"
 		if job := m.preload; job != nil {
 			label = fmt.Sprintf("[停止缓存 %d/%d]", job.done, len(job.keys))
 		}
 		x := m.w - 1 - ansi.StringWidth(label)
-		lines[m.h-1] = fit(lines[m.h-1], x) + sky(label)
-		g.buttons = append(g.buttons, region{image.Rect(x, m.h-1, m.w-1, m.h), target{action: "cache"}})
+		lines[h-1] = fit(lines[h-1], x) + sky(label)
+		g.buttons = append(g.buttons, region{image.Rect(x, h-1, m.w-1, h), target{action: "cache"}})
 	}
-	m.paint(lines)
-	return screen(lines, m.w, m.h)
+
+	return lines
 }
 
 func (m *model) packKey(key string) tea.Cmd {

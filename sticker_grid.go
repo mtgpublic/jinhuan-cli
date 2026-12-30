@@ -11,21 +11,25 @@ import (
 	"strings"
 )
 
-const stickerPageSize = 12
+const maxStickerPage = 30
+
+func (m *model) gridCols() int     { return min(10, max(4, (m.w-3)/10)) }
+func (m *model) gridCapacity() int { return m.gridCols() * 3 }
 
 type stickerGrid struct {
 	items      []sticker
 	list       bool
 	generation int
-	thumbs     [stickerPageSize]image.Image
+	thumbs     [maxStickerPage]image.Image
 	sheet      picture
 	layout     image.Point
 }
 type stickerReady struct {
+	grid              *stickerGrid
 	p                 *panel
 	generation, index int
 	img               image.Image
-	cached            [stickerPageSize]image.Image
+	cached            [maxStickerPage]image.Image
 }
 
 func (m *model) removeSticker(st sticker) tea.Cmd {
@@ -34,16 +38,21 @@ func (m *model) removeSticker(st sticker) tea.Cmd {
 			m.stickers = slices.DeleteFunc(m.stickers, func(x sticker) bool { return x == st })
 			return m.finish("已移除")
 		}
-		return m.action("DELETE", st.path(), nil, "已移除")
+		return m.request("DELETE", st.path(), nil, nil, func() tea.Cmd {
+			m.updateSticker(st, false)
+			return m.finish("已移除")
+		})
 	})
 }
 
 func (m *model) gridPage(i int) tea.Cmd {
-	p := m.page
+	return m.gridPageFor(m.page, i)
+}
+func (m *model) gridPageFor(p *panel, i int) tea.Cmd {
 	g := p.grid
 	p.pick = max(0, min(i, len(p.rows)-1))
-	p.top = p.pick / stickerPageSize * stickerPageSize
-	g.thumbs = [stickerPageSize]image.Image{}
+	p.top = p.pick / m.gridCapacity() * m.gridCapacity()
+	g.thumbs = [maxStickerPage]image.Image{}
 	g.generation++
 	g.sheet = picture{}
 	return m.gridLoad(p, 0)
@@ -57,7 +66,7 @@ func (m *model) gridLoad(p *panel, i int) tea.Cmd {
 	if m.masked || g.list {
 		return nil
 	}
-	for ; i < stickerPageSize && p.top+i < len(g.items); i++ {
+	for ; i < m.gridCapacity() && p.top+i < len(g.items); i++ {
 		st := g.items[p.top+i]
 		if g.thumbs[i] != nil || st.Unavailable || !safeImage(st.URL) {
 			continue
@@ -69,9 +78,9 @@ func (m *model) gridLoad(p *panel, i int) tea.Cmd {
 			continue
 		}
 		s := m.s
-		v := stickerReady{p: p, generation: g.generation, index: i}
+		v := stickerReady{grid: g, p: p, generation: g.generation, index: i}
 		// Copy the current page before returning to the event loop.
-		items := slices.Clone(g.items[p.top:min(p.top+stickerPageSize, len(g.items))])
+		items := slices.Clone(g.items[p.top:min(p.top+m.gridCapacity(), len(g.items))])
 		return func() tea.Msg {
 			v.img = s.savedThumb(st.URL)
 			for j := i + 1; j < len(items); j++ {
@@ -92,7 +101,7 @@ func (m *model) gridLoad(p *panel, i int) tea.Cmd {
 }
 func (m *model) gridReady(v stickerReady) tea.Cmd {
 	g := v.p.grid
-	if g.generation != v.generation || m.masked || g.list {
+	if g == nil || g != v.grid || g.generation != v.generation || m.masked || g.list {
 		return nil
 	}
 	for p := m.page; p != nil; p = p.back {
@@ -110,30 +119,34 @@ func (m *model) gridReady(v stickerReady) tea.Cmd {
 	return nil
 }
 
+func (m *model) gridRows(p *panel) int {
+	return min(3, max(1, (len(p.rows)-p.top+m.gridCols()-1)/m.gridCols()))
+}
 func (m *model) gridSize() image.Point {
-	size := image.Pt(min(26, (m.w-3)/4), min(9, (m.h-4)/3))
+	size := image.Pt(min(11, (m.w-3)/m.gridCols()), min(4, (m.panelHeight(m.page)-4)/m.gridRows(m.page)))
 	if m.cell.w > 0 && !m.blocks {
-		size.X = min(size.X, 480/m.cell.w)
-		size.Y = min(size.Y, 400/max(1, m.cell.h))
+		size.X = min(size.X, max(1, 480/m.cell.w))
+		size.Y = min(size.Y, max(1, 400/max(1, m.cell.h)))
 	}
 	return size
 }
-func (m *model) gridView(p *panel) string {
+func (m *model) gridView(p *panel) []string {
 	g := p.grid
 	size := m.gridSize()
-	lines := []string{between(mint(fmt.Sprintf(" 收藏的表情  %d/%d", p.pick+1, len(p.rows))), sky("[返回] "), m.w-1), sky(" [A 上页] [D 下页] [L 列表]")}
-	cols, rows := 4*size.X, 3*size.Y
+	lines := []string{m.panelTitle(p, mint(fmt.Sprintf(" 收藏的表情  %d/%d", p.pick+1, len(p.rows)))), sky(" [A 上页] [D 下页] [L 列表]")}
+	cols, rows := m.gridCols()*size.X, m.gridRows(p)*size.Y
 	hd := m.cell.w > 0 && !m.blocks
-	cell := cellSize{2, 2}
+	// picture.lines treats a terminal cell as twice as tall as it is wide.
+	cell := cellSize{2, 4}
 	if hd {
 		cell = m.cell
 	}
 	extent := image.Pt(cols*cell.w, rows*cell.h)
 	if m.masked {
-		for row := range 3 {
+		for row := range m.gridRows(p) {
 			var labels string
-			for col := range 4 {
-				if i := row*4 + col; p.top+i < len(p.rows) {
+			for col := range m.gridCols() {
+				if i := row*m.gridCols() + col; p.top+i < len(p.rows) {
 					labels += fit(fmt.Sprintf("[%02d 遮罩]", i+1), size.X)
 				}
 			}
@@ -147,11 +160,11 @@ func (m *model) gridView(p *panel) string {
 			canvas := image.NewNRGBA(image.Rect(0, 0, extent.X, extent.Y))
 			draw.Draw(canvas, canvas.Bounds(), image.NewUniform(color.NRGBA{12, 18, 24, 255}), image.Point{}, draw.Src)
 			w, h := size.X*cell.w, size.Y*cell.h
-			for n, img := range g.thumbs {
+			for n, img := range g.thumbs[:m.gridCapacity()] {
 				if p.top+n >= len(g.items) {
 					break
 				}
-				x, y := n%4*w, n/4*h
+				x, y := n%m.gridCols()*w, n/m.gridCols()*h
 				bg := color.NRGBA{32, 46, 56, 255}
 				if g.items[p.top+n].Unavailable {
 					bg = color.NRGBA{72, 39, 39, 255}
@@ -177,15 +190,15 @@ func (m *model) gridView(p *panel) string {
 			lines = append(lines, " "+row)
 		}
 	}
-	for len(lines) < m.h-2 {
+	for len(lines) < m.panelHeight(p)-2 {
 		lines = append(lines, "")
 	}
-	m.paint(lines)
-	info := fmt.Sprintf(" 第 %d 行 %d 列  %s", (p.pick-p.top)/4+1, (p.pick-p.top)%4+1, p.rows[p.pick].label)
+
+	info := fmt.Sprintf(" 第 %d 行 %d 列  %s", (p.pick-p.top)/m.gridCols()+1, (p.pick-p.top)%m.gridCols()+1, p.rows[p.pick].label)
 	if p.info != "" {
 		info = p.info
 	}
-	return screen(append(lines, gold(info), muted(" 点击预览 · 右键移除 · B 遮罩")), m.w, m.h)
+	return append(lines, gold(info), muted(" 点击预览 · 右键移除 · B 遮罩"))
 }
 func (m *model) gridKey(k string) tea.Cmd {
 	p := m.page
@@ -205,12 +218,12 @@ func (m *model) gridKey(k string) tea.Cmd {
 	case "enter":
 		return p.rows[i].run()
 	case "a", "pgup":
-		if i >= stickerPageSize {
-			i -= stickerPageSize
+		if i >= m.gridCapacity() {
+			i -= m.gridCapacity()
 		}
 	case "d", "pgdown":
-		if (i/stickerPageSize+1)*stickerPageSize < len(g.items) {
-			i += stickerPageSize
+		if (i/m.gridCapacity()+1)*m.gridCapacity() < len(g.items) {
+			i += m.gridCapacity()
 		}
 	case "home":
 		i = 0
@@ -224,17 +237,17 @@ func (m *model) gridKey(k string) tea.Cmd {
 		if g.list {
 			i++
 		} else {
-			i += 4
+			i += m.gridCols()
 		}
 	case "up", "k":
 		if g.list {
 			i--
 		} else {
-			i -= 4
+			i -= m.gridCols()
 		}
 	}
 	i = min(len(g.items)-1, max(0, i))
-	if i/stickerPageSize != p.pick/stickerPageSize {
+	if i/m.gridCapacity() != p.pick/m.gridCapacity() {
 		return m.gridPage(i)
 	}
 	p.pick = i
@@ -267,16 +280,16 @@ func (m *model) gridMouse(v tea.MouseMsg) tea.Cmd {
 			}
 		}
 	}
-	if v.Y < 2 || v.Y >= m.h-2 {
+	if v.Y < 2 || v.Y >= m.panelHeight(p)-2 {
 		return nil
 	}
 	i := p.top + v.Y - 2
 	if !p.grid.list {
 		sz := m.gridSize()
-		if v.X < 1 || v.X >= 1+sz.X*4 || v.Y >= 2+sz.Y*3 {
+		if v.X < 1 || v.X >= 1+sz.X*m.gridCols() || v.Y >= 2+sz.Y*m.gridRows(p) {
 			return nil
 		}
-		i = p.top + (v.Y-2)/sz.Y*4 + (v.X-1)/sz.X
+		i = p.top + (v.Y-2)/sz.Y*m.gridCols() + (v.X-1)/sz.X
 	}
 	if i >= len(p.rows) {
 		return nil

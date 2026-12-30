@@ -88,14 +88,14 @@ func (s *session) loadEmoji() *emojiCatalog {
 		if s.call("GET", "/api/me", nil, &me) != nil {
 			c.Partial = true
 		}
-		if s.call("GET", "/emoji-search.json", nil, &c.Words) != nil {
+		if s.stickerResource("GET", "/emoji-search.json", &c.Words) != nil {
 			c.Partial = true
 		}
-		if s.call("GET", "/stickers/packs.json", nil, &base) != nil {
+		if s.stickerResource("GET", "/stickers/packs.json", &base) != nil {
 			c.Partial = true
 		}
-		_ = s.call("GET", "/stickers/extra-packs.json", nil, &extra)
-		_ = s.call("GET", "/stickers/dupes.json", nil, &dup)
+		_ = s.stickerResource("GET", "/stickers/extra-packs.json", &extra)
+		_ = s.stickerResource("GET", "/stickers/dupes.json", &dup)
 	}
 	var featured []string
 	for _, e := range me.Emojis {
@@ -298,7 +298,7 @@ func (s *session) fetchPlatformPicture(k, ext string) picture {
 	base := "/stickers/" + pack + "/"
 	if pack == "heartgif" || pack == "touhou" {
 		var b []byte
-		if s.call("raw", base+"thumbs/"+name+".webp", nil, &b) == nil {
+		if s.stickerResource("raw", base+"thumbs/"+name+".webp", &b) == nil {
 			if a, err := preparePaste(b); err == nil {
 				return picture{url: k, img: a.thumb.img}
 			}
@@ -311,7 +311,7 @@ func (s *session) fetchPlatformPicture(k, ext string) picture {
 		}
 		tried[suffix] = true
 		var b []byte
-		if s.call("raw", base+name+"."+suffix, nil, &b) == nil {
+		if s.stickerResource("raw", base+name+"."+suffix, &b) == nil {
 			if f, e := preparePaste(b); e == nil {
 				p.img = f.thumb.img
 				p.err = nil

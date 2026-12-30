@@ -174,6 +174,13 @@ func (s *session) postAttachments(g int, body string, reply int, a *attachment, 
 	if len(files) == 0 || len(files) > maxAttachments {
 		return message{}, errors.New("请选择 1 到 12 个附件")
 	}
+	for _, f := range files {
+		if f.savedSticker != nil {
+			if e := s.verifySticker(*f.savedSticker); e != nil {
+				return message{}, e
+			}
+		}
+	}
 	media := make([]dict, 0, len(files))
 	upload := func(data []byte, video bool) (string, error) {
 		var result uploadResult

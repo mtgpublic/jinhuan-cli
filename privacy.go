@@ -20,6 +20,15 @@ type resumed string
 const escapeInterval = 360 * time.Millisecond
 
 func (m *model) handleKey(k tea.KeyMsg) tea.Cmd {
+	if m.selection != nil && !m.hidden {
+		if !k.Paste && (k.Type == tea.KeyCtrlC || k.String() == "c" && !m.typing) && m.selection.text != "" {
+			return m.copySelection()
+		}
+		m.selection = nil
+		if k.Type == tea.KeyEsc {
+			return nil
+		}
+	}
 	if k.Type == tea.KeyCtrlC && m.siteView != nil && !m.hidden {
 		return m.siteKey(k)
 	}

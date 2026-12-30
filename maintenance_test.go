@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/zalando/go-keyring"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,8 @@ import (
 )
 
 func testLocalDir(t *testing.T) string {
+	keyring.MockInit()
+	t.Cleanup(keyring.MockRestore)
 	dir := t.TempDir()
 	for _, k := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
 		t.Setenv(k, dir)
@@ -249,7 +252,7 @@ func TestLocalPackDownload(t *testing.T) {
 	if m.preload != nil || !strings.Contains(m.page.info, "失败 0 张") {
 		t.Fatal(m.page.info)
 	}
-	recovered := &stickerDisk{scope: m.s.disk.scope, dir: m.s.disk.dir}
+	recovered := &stickerDisk{aead: m.s.disk.aead, scope: m.s.disk.scope, dir: m.s.disk.dir}
 	for _, k := range keys {
 		if recovered.image(k) == nil {
 			t.Fatal("not cached", k)

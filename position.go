@@ -1,8 +1,10 @@
 package main
 
 import (
+	"crypto/cipher"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	tea "github.com/charmbracelet/bubbletea"
 	"os"
@@ -12,6 +14,7 @@ import (
 
 type position struct{ ID, Scroll int }
 type reading struct {
+	aead                                   cipher.AEAD
 	Pinned, Recent, EmojiOrder, SavedEmoji []string
 	EmojiHits                              map[string]emojiUsage
 	Mask                                   bool
@@ -26,13 +29,33 @@ func (m *model) openPositions() {
 	if err != nil || m.s.account == "" || m.memoryOnly {
 		return
 	}
-	key := sha256.Sum256([]byte(m.site + "\x00" + m.s.account))
-	m.s.disk = &stickerDisk{dir: filepath.Join(dir, "jinhuan-cli", stickerFolder), scope: fmt.Sprintf("%x", key)}
-	p := &m.book
-	p.path = filepath.Join(dir, "jinhuan-cli", fmt.Sprintf("%x.json", key[:16]))
-	if data, e := os.ReadFile(p.path); e == nil {
-		_ = json.Unmarshal(data, p)
+	root := filepath.Join(dir, "jinhuan-cli")
+	a, e := localCipher(root)
+	if e != nil || migrateLocal(a, root) != nil {
+		m.status = "本机密钥或配置不可用，本次仅使用内存"
+		m.memoryOnly = true
+		return
 	}
+	key := sha256.Sum256([]byte(m.site + "\x00" + m.s.account))
+	p := &m.book
+	path := filepath.Join(root, fmt.Sprintf("%x.json.enc", key[:16]))
+	if data, e := os.ReadFile(path); e == nil {
+		raw, e := openFileData(a, path, data)
+		var restored reading
+		if e != nil || json.Unmarshal(raw, &restored) != nil {
+			m.memoryOnly = true
+			m.status = "读取本机记录失败，保留原文件并使用内存"
+			return
+		}
+		*p = restored
+	} else if !errors.Is(e, os.ErrNotExist) {
+		m.memoryOnly = true
+		m.status = "本机记录不可用，本次仅使用内存"
+		return
+	}
+	p.aead = a
+	p.path = path
+	m.s.disk = &stickerDisk{aead: a, dir: filepath.Join(root, stickerFolder), scope: fmt.Sprintf("%x", key)}
 	m.masked = p.Mask
 	if p.Rooms == nil {
 		p.Rooms = map[int]position{}
@@ -63,17 +86,7 @@ func (m *model) remember() {
 	if e != nil || string(data) == p.saved {
 		return
 	}
-	dir := filepath.Dir(p.path)
-	if os.MkdirAll(dir, 0700) != nil {
-		return
-	}
-	f, e := os.CreateTemp(dir, ".reading-*")
-	if e != nil {
-		return
-	}
-	defer os.Remove(f.Name())
-	_, e = f.Write(data)
-	if f.Close() == nil && e == nil && os.Rename(f.Name(), p.path) == nil {
+	if saveSettings(p.aead, p.path, data) == nil {
 		p.saved = string(data)
 	}
 }

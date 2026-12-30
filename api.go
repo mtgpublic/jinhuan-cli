@@ -104,13 +104,14 @@ type history struct {
 var errAccess = errors.New("群聊访问权限已变化，请重新登录")
 
 type session struct {
-	disk    *stickerDisk
-	manage  bool
-	account string
-	native  *nativeClient
-	ctx     context.Context
-	origin  string
-	close   func()
+	cacheOrigin string
+	disk        *stickerDisk
+	manage      bool
+	account     string
+	native      *nativeClient
+	ctx         context.Context
+	origin      string
+	close       func()
 }
 type response struct {
 	Status int

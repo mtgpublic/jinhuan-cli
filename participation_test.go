@@ -45,14 +45,29 @@ func fieldClick(t *testing.T, m *model, value string) {
 		t.Fatal("missing submit")
 	}
 	for _, a := range []tea.MouseAction{tea.MouseActionPress, tea.MouseActionRelease} {
-		_, cmd := m.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: a, X: 3, Y: m.h - 1})
+		_, cmd := m.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: a, X: 3, Y: m.panelTop() + m.panelHeight(m.page) - 1})
 		runCmd(t, m, cmd)
 	}
 }
 func panelContains(t *testing.T, m *model, want ...string) {
 	t.Helper()
-	v := m.View()
 	for _, text := range want {
+		v := m.View()
+		p := m.page
+		if p != nil && p.grid == nil && p.pack == nil && p.field == nil {
+			// A short terminal shows only part of the menu. Look through its
+			// visible rows using the same wheel events as the terminal.
+			pick, top := p.pick, p.top
+			for !strings.Contains(v, text) && p.top+m.panelHeight(p)-4 < len(p.rows) {
+				before := p.pick
+				m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelDown, Y: m.panelTop() + 2})
+				if p.pick == before {
+					break
+				}
+				v = m.View()
+			}
+			p.pick, p.top = pick, top
+		}
 		if !strings.Contains(v, text) {
 			t.Fatalf("missing %q in %s", text, v)
 		}
@@ -215,8 +230,8 @@ func TestCardClicks(t *testing.T) {
 		t.Fatal("charged on cancel")
 	}
 	choose(t, m, "抽 1 张")
-	m.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, X: 3, Y: 3, Action: tea.MouseActionPress})
-	m.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, X: 3, Y: 4, Action: tea.MouseActionRelease})
+	m.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, X: 3, Y: m.panelTop() + 3, Action: tea.MouseActionPress})
+	m.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, X: 3, Y: m.panelTop() + 4, Action: tea.MouseActionRelease})
 	if walletBalance(t, m) != balance {
 		t.Fatal("charged on drag")
 	}
