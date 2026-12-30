@@ -62,3 +62,7 @@ func detectTerminal() (cellSize, bool) {
 	}
 	return capabilities(reply, mode == "sixel"), dark
 }
+
+func needsGraphicsHint(cell cellSize, mode string) bool {
+	return cell.w == 0 && mode != "blocks" && mode != "sixel"
+}

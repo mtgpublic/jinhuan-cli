@@ -68,3 +68,45 @@ func TestUpdateAnnouncement(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestReleaseHistory(t *testing.T) {
+	if len(announcementSections("0.18.0")) != 1 {
+		t.Fatal("retrospective leaked into subsequent release")
+	}
+	if version != "0.17.3" {
+		return
+	}
+	m := newModel(context.Background(), defaultSite, "start")
+	m.announcement = true
+	m.w, m.h = 38, 10
+	pages := announcementSections(version)
+	if len(pages) != 10 {
+		t.Fatal(len(pages))
+	}
+	for i, page := range pages {
+		frame := ansi.Strip(m.View())
+		for _, s := range page {
+			if !strings.Contains(frame, s) {
+				t.Errorf("missing %q in %s", s, frame)
+			}
+		}
+		if !strings.Contains(frame, "[下页]") || strings.Contains(frame, "…") {
+			t.Errorf("clipped %s", frame)
+		}
+		if i < len(pages)-1 {
+			p := findButton(t, m, "nextNotice", 0, 0)
+			for _, a := range []tea.MouseAction{tea.MouseActionPress, tea.MouseActionRelease} {
+				m.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: a, X: p.X, Y: p.Y})
+			}
+		}
+	}
+	m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelDown})
+	if m.noticeIndex != 9 {
+		t.Fatal(m.noticeIndex)
+	}
+	m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelUp})
+	m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	if m.noticeIndex != 7 || !strings.Contains(announcementText(), "v0.13.0") {
+		t.Fatal(m.noticeIndex)
+	}
+}

@@ -22,10 +22,18 @@ func screen(lines []string, w, h int) string {
 	}
 	return strings.Join(lines[:h], "\n")
 }
+
+const graphicsAdvice = "请升级或换用支持 Sixel 的终端"
+
 func (m *model) welcome() string {
 	lines := make([]string, max(0, (m.h-15)/2))
 	start := strings.Repeat(" ", max(2, (m.w-54)/2))
-	lines = append(lines, start+mint("尽欢")+"  "+light("JINHUAN")+"   "+muted("terminal  /  v"+version), "", start+line(strings.Repeat("─", min(52, m.w-5))), "")
+	lines = append(lines, start+mint("尽欢")+"  "+light("JINHUAN")+"   "+muted("terminal  /  v"+version))
+	if m.graphicsHint {
+		lines = append(lines, start+gold("未检测到 Sixel，无法内嵌高清图片"), start+light(graphicsAdvice), "")
+	} else {
+		lines = append(lines, "", start+line(strings.Repeat("─", min(52, m.w-5))), "")
+	}
 	if m.mode == "name" || m.mode == "password" {
 		label := "登录名"
 		if m.mode == "password" {
@@ -534,7 +542,12 @@ func (m *model) View() string {
 	if m.slash != nil {
 		return m.slashView()
 	}
-	lines := []string{m.header()}
+	var lines []string
+	if m.graphicsHint && m.mode == "demo" {
+		lines = []string{gold("高清图需升级或换用支持 Sixel 的终端")}
+	} else {
+		lines = []string{m.header()}
+	}
 	if !m.compact() {
 		lines = append(lines, "")
 	}

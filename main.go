@@ -17,7 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.17.2"
+const version = "0.17.3"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -58,6 +58,7 @@ type model struct {
 	typing, blocks                           bool
 	pasting                                  bool
 	cell                                     cellSize
+	graphicsHint                             bool
 	frames                                   []*raster
 	size                                     int
 	loginName                                string
@@ -544,6 +545,7 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.mode = "chat"
+		m.graphicsHint = false
 		m.s = v.s
 		if endpoint := os.Getenv("JINHUAN_STICKER_CACHE"); endpoint != "" {
 			m.s.cacheOrigin, _ = originOf(endpoint)
@@ -740,6 +742,9 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.announcementMouse(v)
 		}
 		if !m.hidden && !m.pending {
+			if v.Action == tea.MouseActionPress {
+				m.graphicsHint = false
+			}
 			if m.siteView != nil {
 				return m, m.siteMouse(v)
 			}
@@ -753,11 +758,16 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			switch v.String() {
 			case "ctrl+c":
 				return m, tea.Quit
+			case "down", "right", "j", "pgdown":
+				m.turnAnnouncement(1)
+			case "up", "left", "k", "pgup":
+				m.turnAnnouncement(-1)
 			case "enter", "esc", "q":
 				return m, m.closeAnnouncement()
 			}
 			return m, nil
 		}
+		m.graphicsHint = false
 		m.pressedPanel = nil
 		return m, m.handleKey(v)
 	default:
@@ -1231,6 +1241,7 @@ func run() error {
 	m.autoInstall = autoEnabled()
 	m.announcement = needsAnnouncement(mode)
 	m.cell, m.terminalDark = detectTerminal()
+	m.graphicsHint = needsGraphicsHint(m.cell, os.Getenv("JINHUAN_GRAPHICS"))
 	m.applyTheme()
 	_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(terminalOutput{os.Stdout}), tea.WithFilter(validWindow)).Run()
 	m.stopPlayback()
