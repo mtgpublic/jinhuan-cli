@@ -17,13 +17,13 @@ const bodyIndent = "     "
 // A visual row is identified by its message and position within the block.
 // Keep soft wraps out of the clipboard, but preserve explicit line breaks.
 type bodyLine struct {
-	id, row, offset int
-	text            string
-	wrapped         bool
+	id, row, offset, left int
+	text                  string
+	wrapped               bool
 }
 
 func (line bodyLine) contains(x int) bool {
-	return x >= len(bodyIndent) && x < len(bodyIndent)+ansi.StringWidth(line.text)
+	return x >= line.left && x < line.left+ansi.StringWidth(line.text)
 }
 
 type textSelection struct {
@@ -36,7 +36,7 @@ type textSelection struct {
 
 // Snap either half of a wide character to the entire grapheme.
 func (line bodyLine) cluster(x int) (int, int) {
-	col := len(bodyIndent)
+	col := line.left
 	g := uniseg.NewGraphemes(line.text)
 	for g.Next() {
 		col += g.Width()
@@ -68,7 +68,7 @@ func (s *textSelection) extend(pt image.Point) {
 			from, _ = line.cluster(a.X)
 		}
 		if y == b.Y {
-			if b.X < len(bodyIndent) {
+			if b.X < line.left {
 				break
 			}
 			_, to = line.cluster(b.X)
@@ -88,10 +88,10 @@ func (s *textSelection) extend(pt image.Point) {
 func (s *textSelection) highlight(line bodyLine) string {
 	span, ok := s.spans[line]
 	if !ok {
-		return bodyIndent + light(line.text)
+		return strings.Repeat(" ", line.left) + light(line.text)
 	}
 	i, j := span[0], span[1]
-	return bodyIndent + light(line.text[:i]) + active(line.text[i:j]) + light(line.text[j:])
+	return strings.Repeat(" ", line.left) + light(line.text[:i]) + active(line.text[i:j]) + light(line.text[j:])
 }
 
 type bodyClick struct {
@@ -204,13 +204,4 @@ func (m *model) copySelection() tea.Cmd {
 	text := m.selection.text
 	m.selection = nil
 	return m.copyText(text)
-}
-
-func (m *model) canCopyBody() bool {
-	for _, msg := range m.room().messages {
-		if msg.ID == m.contextID {
-			return !msg.Deleted && msg.Body != ""
-		}
-	}
-	return false
 }

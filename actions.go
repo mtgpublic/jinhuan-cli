@@ -18,12 +18,50 @@ func (m *model) messageMenu(msg message, index int) tea.Cmd {
 	}
 	p := m.show(fmt.Sprintf("#%d · %s", msg.ID, msg.User.label()))
 	id := msg.ID
-	for _, item := range []struct{ label, key string }{{"回复", "r"}, {"@ 发送者", "a"}, {"+1 复读", "1"}} {
-		if item.key == "1" && msg.Body == "" {
-			continue
-		}
-		p.add(item.label, func() tea.Cmd { m.finish(""); m.contextID = id; return m.contextKey(item.key) })
+	p.shortcuts = map[string]func() tea.Cmd{}
+	quick := func(label, key string) {
+		run := func() tea.Cmd { m.finish(""); return m.messageAction(id, key) }
+		p.shortcuts[key] = run
+		p.add(label, run)
 	}
+	quick("回复", "r")
+	if msg.Body != "" {
+		quick("复制全文", "c")
+	}
+	if msg.Mine && msg.CanEdit {
+		p.add("编辑消息", func() tea.Cmd {
+			return m.ask("编辑消息", msg.Body, func(v string) tea.Cmd {
+				if strings.TrimSpace(v) == "" && len(msg.pics()) == 0 {
+					return m.report(fmt.Errorf("请填写正文"))
+				}
+				return m.mutate(msg, "edit", v)
+			})
+		})
+	}
+	if msg.CanDelete {
+		label := "撤回"
+		if !msg.Mine {
+			label = "删除"
+		}
+		p.add(label, func() tea.Cmd {
+			return m.confirm(fmt.Sprintf("确认%s #%d？", label, id), func() tea.Cmd { return m.mutate(msg, "delete", "") })
+		})
+	}
+	if strings.TrimSpace(msg.Body) != "" {
+		quick("+1 复读", "1")
+	}
+	p.add("表情回应", func() tea.Cmd { return m.emojiMenu(msg) })
+	p.add("短句回应", func() tea.Cmd { return m.shortReply(msg) })
+	if msg.canFavorite() {
+		if m.favoriteIDs[id] {
+			p.add("已收藏 · 查看收藏", func() tea.Cmd { return m.savedList("") })
+		} else {
+			p.add("收藏消息", func() tea.Cmd { return m.favoriteMessage(msg) })
+		}
+	}
+	quick("@ 发送者", "a")
+	p.shortcuts["@"] = p.shortcuts["a"]
+	p.shortcuts["+"] = p.shortcuts["1"]
 	p.add("引用", func() tea.Cmd {
 		body := msg.Body
 		if body == "" {
@@ -33,8 +71,6 @@ func (m *model) messageMenu(msg message, index int) tea.Cmd {
 		m.room().beginReply(msg)
 		return m.insert(fmt.Sprintf("[quote=\"%s, msg:%d\"]%.300s[/quote] ", name, id, body))
 	})
-	p.add("表情回应", func() tea.Cmd { return m.emojiMenu(msg) })
-	p.add("短句回应", func() tea.Cmd { return m.shortReply(msg) })
 	if strings.Contains(msg.Body, "@") && m.s != nil {
 		p.add("@ 已读情况", func() tea.Cmd { return m.readers(msg.ID) })
 	}
@@ -46,11 +82,7 @@ func (m *model) messageMenu(msg message, index int) tea.Cmd {
 	if msg.hasPacket() {
 		p.add("查看红包", func() tea.Cmd { return m.openPacket(id) })
 	}
-	if msg.canFavorite() {
-		p.add("收藏消息", func() tea.Cmd { return m.favoriteMessage(msg) })
-	}
 	if msg.Body != "" {
-		p.add("复制文字", func() tea.Cmd { return m.copyText(msg.Body) })
 		p.add("查看全文", func() tea.Cmd { m.showText("消息全文", msg.Body); return nil })
 	}
 	if pics := msg.pics(); len(pics) > 0 {
@@ -95,25 +127,6 @@ func (m *model) messageMenu(msg message, index int) tea.Cmd {
 	if msg.System == "chat_rollcall" {
 		p.add("查看接龙", func() tea.Cmd { return m.activity("rollcalls", id) })
 	}
-	if msg.CanEdit && msg.Body != "" {
-		p.add("编辑消息", func() tea.Cmd {
-			return m.ask("编辑消息", msg.Body, func(v string) tea.Cmd {
-				if strings.TrimSpace(v) == "" {
-					return m.report(fmt.Errorf("请填写正文"))
-				}
-				return m.mutate(msg, "edit", v)
-			})
-		})
-	}
-	if msg.CanDelete {
-		label := "撤回"
-		if !msg.Mine {
-			label = "删除"
-		}
-		p.add(label, func() tea.Cmd {
-			return m.confirm(fmt.Sprintf("确认%s #%d？", label, id), func() tea.Cmd { return m.mutate(msg, "delete", "") })
-		})
-	}
 	return nil
 }
 func (m *model) mutate(msg message, op, value string) tea.Cmd {
@@ -135,7 +148,7 @@ func (m *model) mutate(msg message, op, value string) tea.Cmd {
 	}
 	apply := func() tea.Cmd {
 		if op == "delete" {
-			out.Message = message{ID: msg.ID, Created: msg.Created, User: msg.User, Deleted: true}
+			out.Message = message{ID: msg.ID, Created: msg.Created, User: msg.User, Mine: msg.Mine, Deleted: true}
 		}
 		if out.Message.ID != msg.ID {
 			return m.report(fmt.Errorf("未收到消息回执"))
@@ -171,7 +184,7 @@ func (m *model) mutate(msg message, op, value string) tea.Cmd {
 	case "boosts":
 		msg.Boosts = slices.DeleteFunc(msg.Boosts, func(b boost) bool { return b.Mine })
 		if value != "" {
-			msg.Boosts = append(msg.Boosts, boost{"你", value, true})
+			msg.Boosts = append(msg.Boosts, boost{"晴川", value, true})
 		}
 	}
 	out.Message = msg
@@ -201,7 +214,7 @@ func (m *model) related(msg message, kind string) tea.Cmd {
 	if m.s == nil {
 		if kind == "reactions" {
 			for _, r := range msg.Reactions {
-				out.Items = append(out.Items, entry{Name: "你", Emoji: r.Emoji})
+				out.Items = append(out.Items, entry{Name: "晴川", Emoji: r.Emoji})
 			}
 		} else {
 			for _, x := range m.room().messages {

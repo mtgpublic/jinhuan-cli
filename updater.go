@@ -45,6 +45,7 @@ type updateDownload struct {
 	err   error
 }
 type maintenance struct {
+	announcement                                 bool
 	autoInstall, installing                      bool
 	updateError                                  error
 	installedTag                                 string
@@ -349,6 +350,7 @@ func (m *model) refreshUpdatePanel() {
 	p.rows = nil
 	p.info = ""
 	p.pick = 0
+	showNotes := func() tea.Cmd { m.showText("更新公告 · v"+version, strings.Join(releaseNotes, "\n")); return nil }
 	if m.installing || m.checking {
 		if m.installing {
 			p.info = "正在下载并校验，可返回聊天"
@@ -356,6 +358,7 @@ func (m *model) refreshUpdatePanel() {
 			p.info = "正在检查 GitHub…"
 		}
 		p.add("返回", m.backPanel)
+		p.add("查看本版更新公告", showNotes)
 		return
 	}
 	if m.updateError != nil {
@@ -389,6 +392,7 @@ func (m *model) refreshUpdatePanel() {
 	if !m.installed {
 		p.add("重新检查", func() tea.Cmd { cmd := m.checkUpdates(); m.refreshUpdatePanel(); return cmd })
 	}
+	p.add("查看本版更新公告", showNotes)
 	label := "开启自动安装"
 	if m.autoInstall {
 		label = "关闭自动安装"

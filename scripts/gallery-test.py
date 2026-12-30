@@ -69,17 +69,17 @@ def exercise(mode, config):
         send(b"h", "写点什么")
         y = row_of(frame, "这张我想留着做壁纸")
         for copy in ("ctrl", "right", "button"):
-            send(f"\x1b[<0;6;{y}M\x1b[<32;13;{y}M\x1b[<0;13;{y}m".encode(), "[复制]")
+            send(f"\x1b[<0;79;{y}M\x1b[<32;86;{y}M\x1b[<0;86;{y}m".encode(), "[复制]")
             if copy == "ctrl":
                 send(b"\x03", "已复制")
             elif copy == "right":
-                send(f"\x1b[<2;8;{y}M\x1b[<2;8;{y}m".encode(), "已复制")
+                send(f"\x1b[<2;83;{y}M\x1b[<2;83;{y}m".encode(), "已复制")
             else:
                 click(96, 36, "已复制")
             with open(sink) as result:
                 assert result.read() == "这张我想"
-        context = send(f"\x1b[<2;8;{y}M\x1b[<2;8;{y}m".encode(), "复制全文")
-        click(18, row_of(context, "复制全文"), "已复制")
+        context = send(f"\x1b[<2;83;{y}M\x1b[<2;83;{y}m".encode(), "复制全文")
+        click(4, row_of(context, "复制全文"), "已复制")
         with open(sink) as result:
             assert result.read() == "这张我想留着做壁纸！"
         marker = b"\x1bP0;1q" if mode == "sixel" else b"38;2;"

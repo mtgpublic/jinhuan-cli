@@ -18,7 +18,7 @@ func TestContextAndMention(t *testing.T) {
 		for j, id := range m.hits {
 			if id == 119448 {
 				m.mouse(tea.MouseMsg{Button: tea.MouseButtonRight, Y: j + m.feedTop()})
-				if !strings.Contains(m.View(), "@发送者") {
+				if !strings.Contains(m.View(), "@ 发送者") {
 					t.Fatal("menu missing")
 				}
 				return
@@ -27,12 +27,12 @@ func TestContextAndMention(t *testing.T) {
 		t.Fatal("missing image hit")
 	}
 	right()
-	m.mouse(tea.MouseMsg{Button: tea.MouseButtonLeft, Y: m.menuY, X: 2})
+	choose(t, m, "回复")
 	if !m.typing || m.room().reply != 119448 {
 		t.Fatal("reply target")
 	}
 	right()
-	m.mouse(tea.MouseMsg{Button: tea.MouseButtonLeft, Y: m.menuY, X: 14})
+	choose(t, m, "@ 发送者")
 	if m.input.Value() != "@island " {
 		t.Fatal(m.input.Value())
 	}
@@ -49,8 +49,7 @@ func TestContextAndMention(t *testing.T) {
 	m.room().file, _ = preparePaste(dusk)
 	m.View()
 	right()
-	cmd := m.mouse(tea.MouseMsg{Button: tea.MouseButtonLeft, Y: m.menuY, X: 25})
-	m.Update(cmd())
+	choose(t, m, "+1 复读")
 	if m.room().messages[4].Body != "/img private.png" || m.room().reply != 119448 || m.input.Value() == "" || m.room().file == nil {
 		t.Fatal("repeat touched draft")
 	}
@@ -181,7 +180,8 @@ func TestLocalHistoryReply(t *testing.T) {
 		t.Fatal("scroll", r.selected, m.scroll)
 	}
 	m.View()
-	runCmd(t, m, clickAt(m, findButton(t, m, "r", older.ID, 0)))
+	rightMessage(t, m, older.ID)
+	choose(t, m, "回复")
 	if r.reply != older.ID {
 		t.Fatal("no reply")
 	}

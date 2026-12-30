@@ -10,27 +10,24 @@ import (
 )
 
 type interaction struct {
-	lastClick        bodyClick
-	resizeAnchor     bodyLine
-	resizePending    bool
-	focusID          int
-	bodyRows         []bodyLine
-	selection        *textSelection
-	hits             []int
-	dragging         bool
-	dragY, contextID int
-	mention          bool
-	pick, menuY      int
-	visible          []user
+	lastClick     bodyClick
+	resizeAnchor  bodyLine
+	resizePending bool
+	focusID       int
+	bodyRows      []bodyLine
+	selection     *textSelection
+	hits          []int
+	dragging      bool
+	dragY         int
+	mention       bool
+	pick, menuY   int
+	visible       []user
 }
 
 // Keep mouse focus separate from the bottom row used for reading history.
 func (m *model) actionIndex() int {
 	r := m.room()
 	id := m.focusID
-	if m.contextID != 0 {
-		id = m.contextID
-	}
 	if id != 0 {
 		for i, msg := range r.messages {
 			if msg.ID == id {
@@ -53,7 +50,7 @@ func (m *model) repeat(i int) tea.Cmd {
 	m.status = "正在 +1…"
 	// Never interpret another user's text as a local command or attach the current draft.
 	return func() tea.Msg {
-		msg := message{ID: id, Body: body, Mine: true, CanEdit: true, CanDelete: true, User: user{Name: "你", Username: "me"}, Created: time.Now().Unix()}
+		msg := message{ID: id, Body: body, Mine: true, CanEdit: true, CanDelete: true, User: user{Name: "晴川", Username: "me"}, Created: time.Now().Unix()}
 		var err error
 		if s != nil {
 			msg, err = s.postFile(g, body, 0, nil, "", bot)
@@ -62,10 +59,8 @@ func (m *model) repeat(i int) tea.Cmd {
 	}
 }
 
-func (m *model) contextKey(key string) tea.Cmd {
+func (m *model) messageAction(id int, key string) tea.Cmd {
 	r := m.room()
-	id := m.contextID
-	m.contextID = 0
 	for i, msg := range r.messages {
 		if msg.ID != id || msg.Deleted {
 			continue
@@ -75,8 +70,6 @@ func (m *model) contextKey(key string) tea.Cmd {
 			if msg.Body != "" {
 				return m.copyText(msg.Body)
 			}
-		case "e", "m":
-			return m.messageMenu(msg, m.contextPic)
 		case "r", "enter":
 			r.beginReply(msg)
 			m.typing = true
@@ -204,14 +197,12 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 				}
 				return nil
 			}
-			if strings.HasPrefix(clicked.action, "rx:") || clicked.action == "emoji" || clicked.action == "boost" || clicked.action == "responders" {
+			if strings.HasPrefix(clicked.action, "rx:") || clicked.action == "boost" || clicked.action == "responders" {
 				for _, msg := range m.room().messages {
 					if msg.ID != clicked.id || msg.Deleted {
 						continue
 					}
 					switch clicked.action {
-					case "emoji":
-						return m.emojiMenu(msg)
 					case "boost":
 						return m.shortReply(msg)
 					case "responders":
@@ -276,19 +267,8 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 					return m.inlineControl(clicked)
 				}
 				return m.openPhoto(clicked.id, clicked.index)
-			case "favorite":
-				if msg, ok := m.room().replySource(clicked.id); ok {
-					if m.favoriteIDs[msg.ID] {
-						return m.savedList("")
-					}
-					return m.favoriteMessage(msg)
-				}
-			case "1", "r":
-				m.contextID = clicked.id
-				return m.contextKey(clicked.action)
 			case "mention":
-				m.contextID = clicked.id
-				return m.contextKey("a")
+				return m.messageAction(clicked.id, "a")
 			}
 		}
 		return nil
@@ -306,19 +286,6 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 	}
 	m.dragging = false
 	m.down = target{}
-	if m.contextID != 0 {
-		if v.Button == tea.MouseButtonLeft && v.Y == m.menuY-1 {
-			if v.X >= 14 && v.X < 26 && m.canCopyBody() {
-				return m.contextKey("c")
-			}
-			return m.contextKey("e")
-		}
-		if v.Button == tea.MouseButtonLeft && v.Y == m.menuY && v.X >= 0 && v.X < 36 {
-			return m.contextKey([]string{"r", "a", "1"}[v.X/12])
-		}
-		m.contextID = 0
-		return nil
-	}
 	if m.mention {
 		n := v.Y - m.menuY
 		if v.Button == tea.MouseButtonLeft && n >= 0 && n < len(m.visible) {
@@ -367,10 +334,12 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 	case tea.MouseButtonWheelDown:
 		return m.moveRows(-3)
 	case tea.MouseButtonRight:
-		m.contextID = id
-		m.contextPic = 0
-		if hit := m.hit(v.X, v.Y); hit.action == "photo" || hit.action == "inlineFrame" {
-			m.contextPic = hit.index
+		if msg, ok := m.room().replySource(id); ok {
+			index := 0
+			if hit := m.hit(v.X, v.Y); hit.action == "photo" || hit.action == "inlineFrame" {
+				index = hit.index
+			}
+			return m.messageMenu(msg, index)
 		}
 	case tea.MouseButtonLeft:
 		if y < len(m.bodyRows) && m.bodyRows[y].contains(v.X) {
@@ -538,15 +507,7 @@ func (m *model) mentionKey(key string) bool {
 
 func (m *model) overlay(lines []string, bottom int) {
 	m.visible = nil
-	if m.contextID != 0 {
-		m.menuY = bottom - 1
-		copyLabel := ""
-		if m.canCopyBody() {
-			copyLabel = sky("[C 复制全文] ")
-		}
-		lines[m.menuY-1] = muted(" [E 更多操作] ") + copyLabel + muted(fmt.Sprintf("#%d", m.contextID))
-		lines[m.menuY] = active(fit(" r 回复", 12)) + sky(fit(" a @发送者", 12)) + gold(fit(" 1 +1复读", 12))
-	} else if m.mention {
+	if m.mention {
 		list := m.matches()
 		n := min(5, bottom-m.feedTop(), len(list))
 		if n == 0 {

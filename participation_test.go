@@ -82,6 +82,10 @@ func clickMessage(t *testing.T, m *model, kind string, id int) {
 	m.page = nil
 	m.room().merge(h.Items)
 	m.room().selected = id
+	if kind == "menu" {
+		rightMessage(t, m, id)
+		return
+	}
 	m.View()
 	runCmd(t, m, clickAt(m, findButton(t, m, kind, id, 0)))
 }

@@ -17,6 +17,7 @@ type option struct {
 	run   func() tea.Cmd
 }
 type panel struct {
+	shortcuts  map[string]func() tea.Cmd
 	previewKey string
 	pack       *packGrid
 	grid       *stickerGrid
@@ -43,7 +44,6 @@ type menus struct {
 	favoriteIDs              map[int]bool
 	favorites                []message
 	stickers                 []sticker
-	contextPic               int
 }
 type complete struct {
 	apply func() tea.Cmd
@@ -179,6 +179,9 @@ func (m *model) panelKey(k tea.KeyMsg) tea.Cmd {
 	key := k.String()
 	if key == "esc" {
 		return m.backPanel()
+	}
+	if run := p.shortcuts[key]; run != nil {
+		return run()
 	}
 	if p != m.checkPanel {
 		p.info = ""

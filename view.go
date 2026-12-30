@@ -133,15 +133,69 @@ func (m *model) pictureRows(p *picture, w, h int, half bool) []string {
 	}
 	return p.lines(w, h)
 }
+func messageTime(sent, now time.Time) string {
+	sent = sent.In(now.Location())
+	if sent.Year() != now.Year() {
+		return sent.Format("2006-01-02 15:04")
+	}
+	if sent.YearDay() != now.YearDay() {
+		return sent.Format("01-02 15:04")
+	}
+	return sent.Format("15:04")
+}
+
 func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][]region, map[int]bodyLine) {
+	// Align a whole paragraph as one unit so wrapped lines keep a stable
+	// left edge. Move text selection and mouse targets with their content.
+	width := w
+	if msg.Mine {
+		width = min(w, w*3/4+8)
+	}
+	lines, links, textRows := m.messageLines(msg, width, h, selected)
+	if msg.Mine {
+		for start := 0; start < len(lines); {
+			if lines[start] == "" {
+				start++
+				continue
+			}
+			end, right := start, 0
+			for end < len(lines) && lines[end] != "" {
+				row := lines[end]
+				if strings.Contains(row, "\x00") {
+					// Sixel placeholders occupy the cells reserved by their links.
+					for _, r := range links[end] {
+						right = max(right, r.Max.X)
+					}
+				} else {
+					right = max(right, ansi.StringWidth(row))
+				}
+				end++
+			}
+			dx := max(0, w-2-right)
+			pad := strings.Repeat(" ", dx)
+			for y := start; y < end; y++ {
+				lines[y] = pad + lines[y]
+				for i := range links[y] {
+					r := &links[y][i]
+					r.Rectangle = r.Add(image.Pt(dx, 0))
+					r.Max.X = min(r.Max.X, w-1)
+				}
+				if line, ok := textRows[y]; ok {
+					line.left += dx
+					textRows[y] = line
+				}
+			}
+			start = end
+		}
+	}
+	return lines, links, textRows
+}
+func (m *model) messageLines(msg message, w, h int, selected bool) ([]string, map[int][]region, map[int]bodyLine) {
 	var textRows map[int]bodyLine
 	links := map[int][]region{}
 	name := simple(msg.User.label())
 	if name == "" {
 		name = "群消息"
-	}
-	if msg.Mine {
-		name = "你"
 	}
 	prefix := "  "
 	if selected {
@@ -154,21 +208,9 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 	}
 	stamp := ""
 	if msg.Created > 0 {
-		sent, now := time.Unix(msg.Created, 0).Local(), time.Now()
-		layout := "15:04"
-		if sent.Year() != now.Year() {
-			layout = "2006-01-02 15:04"
-		} else if sent.YearDay() != now.YearDay() {
-			layout = "01-02 15:04"
-		}
-		stamp = gap + muted(sent.Format(layout))
+		stamp = gap + muted(messageTime(time.Unix(msg.Created, 0), time.Now()))
 	}
-	limit := w - left - 2 - 18 - 5*len(gap) - ansi.StringWidth(stamp)
-	stacked := limit < 13
-	if stacked {
-		limit = w - left - 2 - ansi.StringWidth(stamp)
-	}
-	limit = min(44, limit)
+	limit := min(44, w-left-2-ansi.StringWidth(stamp))
 	handle := simple(msg.User.Username)
 	if handle == name {
 		handle = ""
@@ -195,33 +237,6 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 		{image.Rect(left, 0, left+ansi.StringWidth(author), 1), target{msg.ID, 0, "mention"}},
 	}
 	lines := []string{head, ""}
-	if !msg.Deleted && m.page == nil && !m.menu && m.slash == nil {
-		row := 0
-		if stacked {
-			row, head = 1, " "
-		}
-		for _, button := range []struct{ label, key string }{{"+1", "1"}, {"回复", "r"}, {"表情", "emoji"}, {"短句", "boost"}, {"收藏", "favorite"}} {
-			if button.key == "favorite" {
-				if !msg.canFavorite() {
-					continue
-				}
-				if m.favoriteIDs[msg.ID] {
-					button.label = "已藏"
-				}
-			}
-			if button.key == "1" && strings.TrimSpace(msg.Body) == "" {
-				continue
-			}
-			x := ansi.StringWidth(head) + len(gap)
-			end := x + ansi.StringWidth(button.label)
-			if end >= w-1 {
-				break
-			}
-			links[row] = append(links[row], region{image.Rect(x, 0, end, 1), target{msg.ID, 0, button.key}})
-			head += gap + muted(button.label)
-		}
-		lines[row] = head
-	}
 	body := bodyIndent
 	if msg.Deleted {
 		return append(lines, body+muted("消息已撤回"), "", ""), links, nil
@@ -235,7 +250,7 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 				}
 			}
 		}
-		for _, row := range []string{sky("│ 回复 " + ref.author()), muted("│ " + fit(ref.snippet(), w-10))} {
+		for _, row := range []string{sky(ansi.Truncate("│ 回复 "+ref.author(), w-8, "…")), muted("│ " + ansi.Truncate(ref.snippet(), w-10, "…"))} {
 			if ref.ID > 0 {
 				links[len(lines)] = []region{{image.Rect(5, 0, w-3, 1), target{ref.ID, 0, "jump"}}}
 			}
@@ -244,7 +259,7 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 	}
 	if msg.hasPacket() {
 		links[len(lines)] = []region{{image.Rect(5, 0, w-3, 1), target{msg.ID, 0, "packet"}}}
-		lines = append(lines, body+gold(fit("[查看红包] "+simple(msg.packetTitle()), w-8)))
+		lines = append(lines, body+gold(ansi.Truncate("[查看红包] "+simple(msg.packetTitle()), w-8, "…")))
 	} else if msg.Body != "" {
 		text := func(part string, offset int) {
 			if strings.TrimSpace(part) == "" {
@@ -255,7 +270,7 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 			}
 			for _, paragraph := range strings.Split(simple(part), "\n") {
 				for i, s := range strings.Split(ansi.Hardwrap(paragraph, w-8, true), "\n") {
-					textRows[len(lines)] = bodyLine{id: msg.ID, row: len(lines), offset: offset, text: s, wrapped: i > 0}
+					textRows[len(lines)] = bodyLine{id: msg.ID, left: len(bodyIndent), row: len(lines), offset: offset, text: s, wrapped: i > 0}
 					offset += len(s)
 					lines = append(lines, body+light(s))
 				}
@@ -299,7 +314,7 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 	for i, a := range msg.Media {
 		if a.K == "f" {
 			links[len(lines)] = []region{{image.Rect(5, 0, w-3, 1), target{msg.ID, i, "file"}}}
-			lines = append(lines, body+sky("文件  ")+simple(a.N))
+			lines = append(lines, body+sky("文件  ")+ansi.Truncate(simple(a.N), w-13, "…"))
 		}
 	}
 	if pics := msg.pics(); len(pics) > 0 {
@@ -449,6 +464,9 @@ func (m *model) View() string {
 	if w < 38 || h < 10 {
 		m.hits = nil
 		return screen([]string{"请放大终端窗口（至少 38 × 10）"}, w, h)
+	}
+	if m.announcement {
+		return m.announcementView()
 	}
 	if m.mode == "start" && m.page != nil {
 		return m.panelView()
@@ -653,9 +671,6 @@ func (m *model) viewer(msg message, pics []media) string {
 		pic.U = pic.originalURL()
 	}
 	author := msg.User.label()
-	if msg.Mine {
-		author = "你"
-	}
 	album, pos := m.album()
 	caption := fmt.Sprintf(" %s预览  [%d/%d]  ·  %s  ·  #%d ", pic.kindLabel(), pos+1, len(album), simple(author), msg.ID)
 	title := ansi.Truncate(strings.ReplaceAll(caption, "\n", " "), w-8, "…")

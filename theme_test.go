@@ -45,13 +45,13 @@ func TestMessageFocus(t *testing.T) {
 	m := newModel(context.Background(), defaultSite, "demo")
 	m.w, m.h = 100, 40
 	frame := ansi.Strip(m.View())
-	if strings.Count(frame, "+1") != len(m.room().messages) {
+	if strings.Contains(frame, "+1") {
 		t.Fatal(frame)
 	}
 	original := findButton(t, m, "focus", 119447, 0)
 	clickAt(m, original)
 	m.View()
-	if findButton(t, m, "r", 119447, 0).Y != original.Y || m.readingHistory() {
+	if findButton(t, m, "focus", 119447, 0).Y != original.Y || m.readingHistory() {
 		t.Fatal("focus moved message")
 	}
 	m.key(letter("r"))
@@ -60,10 +60,10 @@ func TestMessageFocus(t *testing.T) {
 	}
 	m.View()
 	// The reply preview reserves two rows. Incoming traffic must not move the new layout.
-	original = findButton(t, m, "r", 119447, 0)
+	original = findButton(t, m, "focus", 119447, 0)
 	m.Update(update{read: true, h: history{Items: []message{{ID: 119450, Body: "新消息"}}}})
 	m.View()
-	if !m.readingHistory() || findButton(t, m, "r", 119447, 0).Y != original.Y {
+	if !m.readingHistory() || findButton(t, m, "focus", 119447, 0).Y != original.Y {
 		t.Fatal("incoming message shifted focus")
 	}
 	clickAt(m, findButton(t, m, "latest", 0, 0))

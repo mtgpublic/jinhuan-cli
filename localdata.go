@@ -211,7 +211,7 @@ func clearFiles(dir string) error {
 			return e
 		}
 		for _, f := range entries {
-			ok := settingsName.MatchString(f.Name()) || f.Name() == "automatic-updates"
+			ok := settingsName.MatchString(f.Name()) || f.Name() == "automatic-updates" || f.Name() == seenRelease
 			if path != dir {
 				ok = cacheName.MatchString(f.Name()) || tempCacheName.MatchString(f.Name())
 			}

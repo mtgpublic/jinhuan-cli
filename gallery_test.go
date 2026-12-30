@@ -104,7 +104,8 @@ func TestClickGallery(t *testing.T) {
 		}
 		clickAt(m, findButton(t, m, "focus", 119448, 0))
 		m.View()
-		clickAt(m, findButton(t, m, "r", 119448, 0))
+		rightMessage(t, m, 119448)
+		choose(t, m, "回复")
 		if r.reply != 119448 {
 			t.Fatal("reply click")
 		}

@@ -250,8 +250,6 @@ func (m *model) footerHints() string {
 		hints = [][2]string{{"Ctrl+C", "复制"}, {"右键", "复制"}, {"Esc", "取消选择"}}
 	case m.mention:
 		hints = [][2]string{{"↑↓", "选成员"}, {"Tab", "插入"}, {"Esc", "取消"}}
-	case m.contextID != 0:
-		hints = [][2]string{{"e", "更多操作"}, {"Esc", "收起"}}
 	case m.typing:
 		escape := "退出输入"
 		if m.room().file != nil {

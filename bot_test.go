@@ -53,7 +53,8 @@ func checkBot(t *testing.T, a, b *model) {
 		t.Fatal("photo")
 	}
 	b.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("v")})
-	clickControl(t, b, "r", first.ID)
+	rightMessage(t, b, first.ID)
+	choose(t, b, "回复")
 	b.input.SetValue("机器人回复")
 	clickControl(t, b, "send", 0)
 	reply := b.room().messages[b.room().current()]
@@ -62,7 +63,8 @@ func checkBot(t *testing.T, a, b *model) {
 	}
 	a.lastRead = time.Time{}
 	runCmd(t, a, a.refresh(0))
-	clickControl(t, a, "1", reply.ID)
+	rightMessage(t, a, reply.ID)
+	choose(t, a, "+1 复读")
 	if len(a.room().messages) < 3 {
 		t.Fatal(a.status)
 	}

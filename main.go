@@ -17,7 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.17.0"
+const version = "0.17.1"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -128,7 +128,7 @@ func (m *model) demo() {
 		{ID: 119446, Created: time.Now().Add(-5 * time.Minute).Unix(), User: user{Username: "tea", Name: "白茶"}, Body: "刚下班，今天的晚霞好漂亮。"},
 		{ID: 119447, Created: time.Now().Add(-3 * time.Minute).Unix(), User: user{Username: "mountain", Name: "空山"}, Body: "湖边的日落是不是特别好看？"},
 		{ID: 119448, Created: time.Now().Add(-time.Minute).Unix(), User: user{Username: "island", Name: "小屿"}, Body: "分享三张风景画，日落、月夜和清晨。", Media: []media{{U: "/img/demo"}, {U: "/img/moon"}, {U: "/img/morning"}}},
-		{ID: 119449, Created: time.Now().Unix(), User: user{Username: "me", Name: "你"}, Body: "这张我想留着做壁纸！", Mine: true, CanEdit: true, CanDelete: true},
+		{ID: 119449, Created: time.Now().Unix(), User: user{Username: "me", Name: "晴川"}, Body: "这张我想留着做壁纸！", Mine: true, CanEdit: true, CanDelete: true},
 	}}
 	for i, data := range [][]byte{dusk, moon, morning} {
 		u := m.rooms[1].messages[2].Media[i].U
@@ -171,6 +171,9 @@ func (r *room) merge(list []message) {
 	sort.Slice(r.messages, func(i, j int) bool { return r.messages[i].ID < r.messages[j].ID })
 }
 func (m *model) Init() tea.Cmd {
+	if m.announcement {
+		return m.checkUpdates()
+	}
 	if m.mode == "login" {
 		return tea.Batch(m.connect(), m.checkUpdates())
 	}
@@ -334,7 +337,6 @@ func (m *model) switchRoom(g int, bot bool) tea.Cmd {
 	m.finish("")
 	m.typing, m.mention, m.dragging = false, false, false
 	m.down = target{}
-	m.contextID = 0
 	if m.g == g && m.bot == bot {
 		return nil
 	}
@@ -441,7 +443,7 @@ func (m *model) submit() tea.Cmd {
 			msg, e := s.postFile(g, text, reply, file, "", bot)
 			return posted{m: msg, err: e}
 		}
-		msg := message{ID: id, Body: text, Mine: true, CanEdit: true, CanDelete: true, User: user{Username: "me", Name: "你"}, Created: time.Now().Unix()}
+		msg := message{ID: id, Body: text, Mine: true, CanEdit: true, CanDelete: true, User: user{Username: "me", Name: "晴川"}, Created: time.Now().Unix()}
 		if reply != 0 {
 			msg.Reply = &ref
 		}
@@ -603,7 +605,6 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 					go old.cancel()
 				}
 				m.page = nil
-				m.contextID = 0
 				m.mention = false
 				m.stopPlayback()
 				m.selection = nil
@@ -755,6 +756,9 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.ClearScreen
 	case tea.MouseMsg:
+		if m.announcement {
+			return m, m.announcementMouse(v)
+		}
 		if !m.hidden && !m.pending {
 			if m.siteView != nil {
 				return m, m.siteMouse(v)
@@ -765,6 +769,15 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.mouse(v)
 		}
 	case tea.KeyMsg:
+		if m.announcement {
+			switch v.String() {
+			case "ctrl+c":
+				return m, tea.Quit
+			case "enter", "esc", "q":
+				return m, m.closeAnnouncement()
+			}
+			return m, nil
+		}
 		m.pressedPanel = nil
 		return m, m.handleKey(v)
 	default:
@@ -862,7 +875,7 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 	if m.page != nil {
 		return m.panelKey(k)
 	}
-	if m.slash == nil && !k.Paste && (key == "B" || key == "b") && !m.menu && !m.help && m.contextID == 0 && (m.zoom || !m.typing) {
+	if m.slash == nil && !k.Paste && (key == "B" || key == "b") && !m.menu && !m.help && (m.zoom || !m.typing) {
 		return m.toggleMask()
 	}
 	if m.help {
@@ -874,9 +887,6 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 	}
 	m.status = ""
 	r := m.room()
-	if m.contextID != 0 {
-		return m.contextKey(key)
-	}
 	if m.mention {
 		if handled := m.mentionKey(key); handled {
 			return nil
@@ -1233,6 +1243,7 @@ func run() error {
 	removePrevious()
 	m := newModel(ctx, site, mode)
 	m.autoInstall = autoEnabled()
+	m.announcement = needsAnnouncement(mode)
 	m.cell, m.terminalDark = detectTerminal()
 	m.applyTheme()
 	_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(terminalOutput{os.Stdout}), tea.WithFilter(validWindow)).Run()

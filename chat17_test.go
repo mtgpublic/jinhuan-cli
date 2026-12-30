@@ -25,7 +25,8 @@ func TestLocalPeerFavorite(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.input.SetValue("草稿")
-	clickMessage(t, a, "favorite", msg.ID)
+	clickMessage(t, a, "menu", msg.ID)
+	choose(t, a, "收藏消息")
 	if !a.favoriteIDs[msg.ID] || a.input.Value() != "草稿" {
 		t.Fatal(a.status)
 	}
@@ -126,9 +127,8 @@ func TestMessageStrip(t *testing.T) {
 		if findButton(t, m, "photo", msg.ID, 2).Y <= findButton(t, m, "photo", msg.ID, 0).Y {
 			t.Fatal("wrap")
 		}
-		for _, action := range []string{"1", "r", "emoji", "boost", "favorite"} {
-			findButton(t, m, action, msg.ID, 0)
-		}
+		rightMessage(t, m, msg.ID)
+		panelContains(t, m, "+1 复读", "回复", "表情回应", "短句回应", "收藏消息")
 	}
 }
 

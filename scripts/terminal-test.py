@@ -81,6 +81,8 @@ with tempfile.TemporaryDirectory() as config:
     )
     try:
         read_screen()
+        if any("更新公告" in row for row in rows.values()):
+            send("\r")
         send("testuser\r")
         send("demo-local-pass\r")
         find("写点什么")
