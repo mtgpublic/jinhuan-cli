@@ -17,6 +17,10 @@ import (
 var noPicture = errors.New("剪贴板里没有可用图片，请先复制图片或截图")
 
 type attachment struct {
+	blur, car     bool
+	original      []byte
+	next          *attachment
+	poster        []byte
 	source        *message
 	data          []byte
 	thumb         picture
@@ -94,18 +98,23 @@ func dibPNG(dib []byte) ([]byte, error) {
 }
 
 func (m *model) paste(allowText bool) tea.Cmd {
-	if m.room().file != nil {
+	if m.room().file != nil && m.room().file.source != nil {
 		m.status = "请先移除已有附件"
 		return nil
 	}
+	ctx := m.ctx
 	m.pasting = true
 	m.status = "正在读取剪贴板…"
 	return func() tea.Msg {
-		b, err := clipboardImage()
+		var paths []string
+		b, err := clipboardMedia(&paths)
+		if err == nil && len(paths) > 0 {
+			return readAttachments(ctx, paths, false)
+		}
 		if err != nil {
 			if errors.Is(err, noPicture) {
 				if raw, e := clipboard.ReadAll(); e == nil && raw != "" {
-					if _, ok, _ := pastedPath(raw); ok || allowText {
+					if _, ok, _ := pastedPaths(raw); ok || allowText {
 						return pasteResult{text: true, raw: raw}
 					}
 				}
@@ -127,10 +136,31 @@ func (m *model) finishPaste(v pasteResult) tea.Cmd {
 		m.status = v.err.Error()
 		return nil
 	}
+	if v.file == nil {
+		return nil
+	}
+	r := m.room()
+	if r.file != nil && r.file.source != nil {
+		m.status = "请先移除收藏附件"
+		return nil
+	}
+	if len(r.file.items())+len(v.file.items()) > maxAttachments {
+		m.status = "一条消息最多 12 个附件"
+		return nil
+	}
 	m.typing = true
 	if v.replace {
 		m.input.Reset()
 	}
-	m.room().file = v.file
+	next := &r.file
+	for *next != nil {
+		next = &(*next).next
+	}
+	if r.file != nil && r.file.car {
+		for _, a := range v.file.items() {
+			a.car = true
+		}
+	}
+	*next = v.file
 	return nil
 }

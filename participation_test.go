@@ -73,13 +73,16 @@ func clickMessage(t *testing.T, m *model, kind string, id int) {
 func TestGroupParticipation(t *testing.T) {
 
 	owner, peer := localParticipant(t, "testpeer"), localParticipant(t, "testuser")
-	t.Run("BotClicks", func(t *testing.T) { checkBot(t, owner, peer) })
-	t.Run("GuessClicks", func(t *testing.T) { checkGuess(t, owner, peer) })
-	for _, m := range []*model{owner, peer} {
-		m.bot = false
-		m.rooms = map[int]*room{}
-		m.input.Reset()
-		m.w, m.h = 78, 18
+	fresh := func(existing *model) *model {
+		m := newModel(existing.ctx, existing.site, "chat")
+		m.s, m.g, m.groups = existing.s, existing.g, existing.groups
+		return m
+	}
+	for _, scenario := range []struct {
+		name  string
+		check func(*testing.T, *model, *model)
+	}{{"BotClicks", checkBot}, {"GuessClicks", checkGuess}, {"VideoClicks", checkMovie}, {"RedactionClicks", checkRedaction}} {
+		t.Run(scenario.name, func(t *testing.T) { scenario.check(t, fresh(owner), fresh(peer)) })
 	}
 	owner.activities()
 	choose(t, owner, "发起投票")

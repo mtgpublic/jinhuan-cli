@@ -18,7 +18,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.8.0"
+const version = "0.9.0"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -36,6 +36,7 @@ type room struct {
 	since           int64
 }
 type model struct {
+	player                  *player
 	bot, botManage          bool
 	siteView                *siteScreen
 	siteGuide               bool
@@ -83,8 +84,7 @@ type posted struct {
 	repeated bool
 	m        message
 	err      error
-	img      image.Image
-	info     string
+	demoPics map[string]*picture
 }
 type notice string
 
@@ -264,6 +264,9 @@ func (m *model) images() tea.Cmd {
 			index := 0
 			if m.zoom && i == current {
 				index = m.index
+				if m.rawPhoto {
+					pic.U = pic.originalURL()
+				}
 			}
 			if !m.covered(r.messages[i].ID, index) && !keep[pic.U] {
 				keep[pic.U] = true
@@ -345,7 +348,7 @@ func (m *model) submit() tea.Cmd {
 		return cmd
 	}
 	if embeddedPath.MatchString(text) && !strings.HasPrefix(text, "/img ") {
-		m.status = "检测到图片路径，请单独粘贴图片"
+		m.status = "检测到本地路径，请单独粘贴图片或视频"
 		return nil
 	}
 	if text == "/quit" {
@@ -398,25 +401,52 @@ func (m *model) submit() tea.Cmd {
 				msg, e := s.postSavedTo(g, text, reply, *draftFile.source, bot)
 				return posted{m: msg, err: e}
 			}
+			if draftFile != nil {
+				msg, e := s.postAttachments(g, text, reply, draftFile, bot)
+				return posted{m: msg, err: e}
+			}
 			msg, e := s.postFile(g, text, reply, file, "", bot)
 			return posted{m: msg, err: e}
 		}
 		msg := message{ID: id, Body: text, Mine: true, CanEdit: true, CanDelete: true, User: user{Username: "me", Name: "你"}, Created: time.Now().Unix()}
-		var img image.Image
-		if file != nil {
-			img, _, e = image.Decode(bytes.NewReader(file))
-			msg.Media = []media{{U: fmt.Sprintf("/img/demo-%d-%d", g, id)}}
+		result := posted{m: msg, demoPics: map[string]*picture{}}
+		if draftFile == nil && file != nil {
+			draftFile, e = preparePaste(file)
+			if e != nil {
+				return posted{err: e}
+			}
 		}
-		var info string
-		if img != nil {
-			_, format, _ := image.DecodeConfig(bytes.NewReader(file))
-			info = imageInfo(img, format, len(file))
+		for i, a := range draftFile.items() {
+			if a.poster != nil {
+				return posted{err: errors.New("发送视频请先登录")}
+			}
+			img, format, err := image.Decode(bytes.NewReader(a.data))
+			if err != nil {
+				return posted{err: err}
+			}
+			u := fmt.Sprintf("/img/demo-%d-%d-%d", g, id, i)
+			item := media{U: u}
+			if a.blur {
+				item.B = 1
+			}
+			if a.car {
+				item.C = 1
+			}
+			result.m.Media = append(result.m.Media, item)
+			result.demoPics[u] = &picture{img: img, info: imageInfo(img, format, len(a.data))}
 		}
-		return posted{m: msg, err: e, img: img, info: info}
+		return result
 	}
 }
 func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := raw.(type) {
+	case clipResult:
+		return m, m.videoReady(v)
+	case clipTick:
+		if m.player == v.p && v.generation == v.p.generation && !v.p.paused {
+			return m, m.sampleVideo()
+		}
+		return m, nil
 	case pageFrame:
 		return m, m.frameReady(v)
 	case pageTick:
@@ -424,6 +454,9 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.siteInput()
 		}
 	case tea.WindowSizeMsg:
+		if m.page != nil && m.page.editor != nil {
+			m.page.editor.dragging = false
+		}
 		m.pressedPanel = nil
 		m.down = target{}
 		m.dragging = false
@@ -474,6 +507,7 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 				m.page = nil
 				m.contextID = 0
 				m.mention = false
+				m.stopPlayback()
 				m.room().members = nil
 				m.shown = nil
 				m.room().messages = nil
@@ -531,6 +565,9 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
+		if m.player != nil && m.currentPlaybackURL() != m.player.url {
+			m.stopPlayback()
+		}
 		for _, msg := range v.h.Items {
 			r.after = max(r.after, msg.ID)
 		}
@@ -554,8 +591,8 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = v.err.Error()
 			return m, nil
 		}
-		if v.img != nil {
-			m.cache[v.m.Media[0].U] = &picture{img: v.img, info: v.info}
+		for u, p := range v.demoPics {
+			m.cache[u] = p
 		}
 		if v.m.BotSpace && !m.bot {
 			m.status = "已发送到 BOT 空间"
@@ -757,13 +794,34 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		}
 		i = m.photoMessage()
 		if i < 0 || len(r.messages[i].pics()) == 0 {
+			m.stopPlayback()
 			m.zoom = false
 			return nil
 		}
 		pics := r.messages[i].pics()
 		m.index = min(m.index, len(pics)-1)
-		switch key {
-		case "s", "S":
+		switch strings.ToLower(key) {
+		case "t", " ", "space", "n", "h", "l":
+			key = strings.ToLower(key)
+			if key == " " || key == "space" {
+				key = "t"
+			}
+			return m.playControl(key)
+		case "y":
+			pic := pics[m.index]
+			if m.s == nil || m.covered(r.messages[i].ID, m.index) {
+				m.status = "请先揭开附件"
+				return nil
+			}
+			u := pic.U
+			if m.rawPhoto {
+				u = pic.originalURL()
+			}
+			if pic.video() {
+				u = pic.V
+			}
+			return m.download(u, "")
+		case "s":
 			pic := pics[m.index]
 			if pic.B != 0 || pic.K == "v" {
 				m.status = "该图片无法添加表情"
@@ -777,9 +835,9 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			} else {
 				m.status = "终端未报告 Sixel 支持，可用 o 打开原图"
 			}
-		case "a", "A", "k", "left":
+		case "a", "k", "left":
 			return m.switchPhoto(-1)
-		case "d", "D", "j", "right":
+		case "d", "j", "right":
 			return m.switchPhoto(1)
 		case "z", "0", "+", "=", "-":
 			center := m.bounds.Min.Add(m.bounds.Max).Div(2)
@@ -797,6 +855,9 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			}
 		case "r":
 			u := pics[m.index].U
+			if m.rawPhoto {
+				u = pics[m.index].originalURL()
+			}
 			if p := m.cache[u]; p != nil && p.err != nil {
 				delete(m.cache, u)
 			}
@@ -805,8 +866,13 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 				m.status = "请先揭开图片"
 				return nil
 			}
+			if safeImage(pics[m.index].O) {
+				m.rawPhoto = !m.rawPhoto
+				m.resetScale()
+				return m.images()
+			}
 			if m.s != nil && pics[m.index].B == 0 {
-				u := pics[m.index].U
+				u := pics[m.index].originalURL()
 				s := m.s
 				return func() tea.Msg {
 					if e := s.original(u); e != nil {
@@ -898,8 +964,13 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		wasTyping := m.typing
 		m.typing = false
 		if r.file != nil {
-			r.file = nil
-			m.status = "已移除待发送图片"
+			files := r.file.items()
+			if len(files) > 1 {
+				files[len(files)-2].next = nil
+			} else {
+				r.file = nil
+			}
+			m.status = "已移除最后一个附件"
 			return nil
 		}
 		if wasTyping {
@@ -1020,6 +1091,7 @@ func run() error {
 	m := newModel(ctx, site, mode)
 	m.cell = detectCell()
 	_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(terminalOutput{os.Stdout}), tea.WithFilter(validWindow)).Run()
+	m.stopPlayback()
 	if m.siteView != nil {
 		m.siteView.cancel()
 	}

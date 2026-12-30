@@ -382,9 +382,10 @@ func (m *model) sitePaste(text string, fromClipboard bool) tea.Cmd {
 	origin := m.s.origin
 	return m.siteInput(cd.Func(func(ctx context.Context, t *cd.Target) error {
 		var data []byte
+		var paths []string
 		var err error
 		if fromClipboard {
-			data, err = clipboardImage()
+			data, err = clipboardMedia(&paths)
 			if errors.Is(err, noPicture) {
 				text, err = clipboard.ReadAll()
 			}
@@ -392,9 +393,10 @@ func (m *model) sitePaste(text string, fromClipboard bool) tea.Cmd {
 				return noPicture
 			}
 		}
-		if len(data) == 0 {
-			path, ok, e := pastedPath(text)
-			if e != nil {
+		if len(data) == 0 && len(paths) == 0 {
+			var ok bool
+			paths, ok, err = pastedPaths(text)
+			if err != nil {
 				return noPicture
 			}
 			if !ok {
@@ -404,21 +406,39 @@ func (m *model) sitePaste(text string, fromClipboard bool) tea.Cmd {
 				_, e := cdp.Call(ctx, t, input.InsertText, input.InsertTextParams{Text: text})
 				return e
 			}
-			data, err = localFile(path)
-			if err != nil {
+		}
+		if len(paths) > maxAttachments {
+			return noPicture
+		}
+		// Build the FileList one attachment at a time so a large album does not
+		// exceed DevTools' per-message size limit. Only dispatch a complete batch.
+		defer func() { _, _ = cd.Evaluate[bool]("delete window.jhPasteFiles")(ctx, t) }()
+		for i := 0; i < max(1, len(paths)); i++ {
+			if len(paths) > 0 {
+				data, err = readMedia(paths[i])
+				if err != nil {
+					return noPicture
+				}
+			}
+			mime := clipType(data)
+			if mime == "" {
+				if _, err = preparePaste(data); err != nil {
+					return noPicture
+				}
+				mime = http.DetectContentType(data)
+			}
+			script := fmt.Sprintf(`(()=>{if(location.origin!==%q)return false;
+ if(%d===0)window.jhPasteFiles={el:document.activeElement,dt:new DataTransfer()};
+ const f=window.jhPasteFiles,type=%q;
+ if(!f||!f.el.matches('.cm-compose [contenteditable=true],.cm-compose textarea,.bs-compose .bs-input'))return false;
+ f.dt.items.add(new File([Uint8Array.from(atob(%q),c=>c.charCodeAt(0))],'media-%d.'+type.split('/')[1],{type}));
+ return true})()`, origin, i, mime, base64.StdEncoding.EncodeToString(data), i)
+			if ok, e := cd.Evaluate[bool](script)(ctx, t); e != nil || !ok {
 				return noPicture
 			}
 		}
-		if _, err = preparePaste(data); err != nil {
-			return noPicture
-		}
-		mime := http.DetectContentType(data)
-		script := fmt.Sprintf(`(()=>{if(location.origin!==%q)return false;
- const el=document.activeElement.closest('.cm-compose [contenteditable=true],.cm-compose textarea,.bs-compose .bs-input');
- if(!el)return false;
- const dt=new DataTransfer(),type=%q;
- dt.items.add(new File([Uint8Array.from(atob(%q),c=>c.charCodeAt(0))],'image.'+type.split('/')[1],{type}));
- return !el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}))})()`, origin, mime, base64.StdEncoding.EncodeToString(data))
+		script := fmt.Sprintf(`(()=>{const f=window.jhPasteFiles;if(location.origin!==%q||!f||f.el!==document.activeElement)return false;
+ return !f.el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:f.dt,bubbles:true,cancelable:true}))})()`, origin)
 		ok, e := cd.Evaluate[bool](script)(ctx, t)
 		if e != nil || !ok {
 			return noPicture

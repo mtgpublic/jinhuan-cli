@@ -71,9 +71,27 @@ def exercise(mode, config):
         path = os.path.abspath("assets/moon.png").encode()
         send(b"\x1b[200~" + path + b"\x1b[201~", "待发送图片")
         assert path not in send(b"\r", "#119450")
+        second = os.path.abspath("assets/dusk.png").encode()
+        album = b'"' + path + b'" "' + second + b'"'
+        tray = send(b"\x1b[200~" + album + b"\x1b[201~", "待发送 2 个附件")
+        def attachment_row(frame):
+            cells = re.findall(rb"\x1b\[(\d+);1H\x1b\[2K(.*?)(?=\x1b\[\d+;1H\x1b\[2K|$)", frame, re.S)
+            return next(int(n) for n,row in reversed(cells) if "[附件]".encode() in row)
+
+        click(9, attachment_row(tray), "待发送附件")
+        click(4, 3, "局部打码")
+        click(4, 4, "切换方式")
+        send(b"\x1b[<0;5;8M\x1b[<32;18;12M\x1b[<0;18;12m", "已标记 1 处")
+        click(4, 6, "待发送附件")
+        click(4, 5, "取消全部模糊")
+        click(4, 6, "改为平铺")
+        tray = click(4, 7, "待发送 2 个附件")
+        frame = click(94, attachment_row(tray), "#119451")
+        assert path not in frame and second not in frame
+        assert "图片已遮罩".encode() in frame
         os.write(master, b"q")
         assert proc.wait(timeout=3) == 0
-        print(mode, "gallery, resize, masking, path paste and send passed", flush=True)
+        print(mode, "gallery, resize, masking, multi-paste, drag redaction and send passed", flush=True)
     finally:
         if proc.poll() is None:
             proc.kill()

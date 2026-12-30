@@ -99,7 +99,7 @@
   function guard(e) {
     const el = e.target.closest('.bs-compose,.cm-compose')?.querySelector('.rich-input,.bs-input')
     const text = el?.value || el?.textContent || ''
-    if (/(?:[a-z]:[\\/]|file:\/\/|\\\\|^\s*["']?\/).+\.(?:png|jpe?g|gif|webp|bmp|heic|avif|tiff?|jfif|svg)\b/i.test(text)) {
+    if (/(?:[a-z]:[\\/]|file:\/\/|\\\\|^\s*["']?\/).+\.(?:png|jpe?g|gif|webp|bmp|heic|avif|tiff?|jfif|svg|webm|mp4|m4v|mov)\b/i.test(text)) {
       e.preventDefault()
       e.stopImmediatePropagation()
       window.jhBlocked = true

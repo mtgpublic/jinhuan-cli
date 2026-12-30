@@ -8,7 +8,7 @@ import (
 	"unsafe"
 )
 
-func clipboardImage() ([]byte, error) {
+func clipboardMedia(paths *[]string) ([]byte, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	user := windows.NewLazySystemDLL("user32.dll")
@@ -31,13 +31,17 @@ func clipboardImage() ([]byte, error) {
 	if drop, _, _ := get.Call(15); drop != 0 {
 		query := windows.NewLazySystemDLL("shell32.dll").NewProc("DragQueryFileW")
 		count, _, _ := query.Call(drop, 0xffffffff, 0, 0)
-		if count != 1 {
-			return nil, errors.New("请一次复制一张图片")
+		if count < 1 || count > maxAttachments {
+			return nil, errors.New("一次可复制 1 到 12 个附件")
 		}
 		var path [32768]uint16
-		if n, _, _ := query.Call(drop, 0, uintptr(unsafe.Pointer(&path[0])), uintptr(len(path))); n > 0 {
-			return localFile(windows.UTF16ToString(path[:]))
+		for i := uintptr(0); i < count; i++ {
+			if n, _, _ := query.Call(drop, i, uintptr(unsafe.Pointer(&path[0])), uintptr(len(path))); n == 0 || n >= uintptr(len(path)) {
+				return nil, noPicture
+			}
+			*paths = append(*paths, windows.UTF16ToString(path[:]))
 		}
+		return nil, nil
 	}
 	// Prefer an encoded PNG. CF_DIB is widely available for screenshots.
 	copyMemory := windows.NewLazySystemDLL("msvcrt.dll").NewProc("memcpy")

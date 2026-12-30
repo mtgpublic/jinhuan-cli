@@ -14,8 +14,8 @@ import (
 )
 
 var drivePath = regexp.MustCompile(`^[a-zA-Z]:[\\/]`)
-var embeddedPath = regexp.MustCompile(`(?i)(?:[a-z]:(?:\\|/[^/])|file:///|\\\\)[^\r\n]*\.(png|jpe?g|gif|webp|bmp|heic|avif|tiff?|jfif|svg)\b`)
-var imageSuffix = regexp.MustCompile(`(?i)\.(png|jpe?g|gif|webp|bmp|heic|avif|tiff?|jfif|svg)$`)
+var embeddedPath = regexp.MustCompile(`(?i)(?:[a-z]:(?:\\|/[^/])|file:///|\\\\)[^\r\n]*\.(png|jpe?g|gif|webp|bmp|heic|avif|tiff?|jfif|svg|mp4|webm|mov|m4v)\b`)
+var imageSuffix = regexp.MustCompile(`(?i)\.(png|jpe?g|gif|webp|bmp|heic|avif|tiff?|jfif|svg|mp4|webm|mov|m4v)$`)
 
 func pastedPath(raw string) (string, bool, error) {
 	path := strings.Trim(strings.TrimSpace(raw), "\"'")
@@ -43,8 +43,28 @@ func pastedPath(raw string) (string, bool, error) {
 	}
 	return strings.ReplaceAll(path, `\ `, " "), true, nil
 }
+
+var pathSeparator = regexp.MustCompile(`(?:["'][ \t]+["']|[\r\n]+)`)
+
+func pastedPaths(raw string) ([]string, bool, error) {
+	var paths []string
+	for _, part := range pathSeparator.Split(strings.TrimSpace(raw), -1) {
+		path, ok, e := pastedPath(part)
+		if e != nil {
+			return nil, true, e
+		}
+		if !ok {
+			if len(paths) > 0 {
+				return nil, true, errors.New("请只粘贴图片或视频路径")
+			}
+			return nil, false, nil
+		}
+		paths = append(paths, path)
+	}
+	return paths, len(paths) > 0, nil
+}
 func (m *model) stagePath(raw string, replace bool) (tea.Cmd, bool) {
-	path, ok, err := pastedPath(raw)
+	paths, ok, err := pastedPaths(raw)
 	if !ok {
 		return nil, false
 	}
@@ -52,20 +72,19 @@ func (m *model) stagePath(raw string, replace bool) (tea.Cmd, bool) {
 		m.status = err.Error()
 		return nil, true
 	}
-	if m.room().file != nil {
-		m.status = "请先移除原附件"
+	f := m.room().file
+	if f != nil && f.source != nil {
+		m.status = "请先移除收藏附件"
+		return nil, true
+	}
+	if len(f.items())+len(paths) > maxAttachments {
+		m.status = "一条消息最多 12 个附件"
 		return nil, true
 	}
 	m.pasting = true
-	m.status = "正在读取本地图片…"
-	return func() tea.Msg {
-		b, e := localFile(path)
-		if e != nil {
-			return pasteResult{err: e}
-		}
-		f, e := preparePaste(b)
-		return pasteResult{file: f, err: e, replace: replace}
-	}, true
+	m.status = "正在读取本地附件…"
+	ctx := m.ctx
+	return func() tea.Msg { return readAttachments(ctx, paths, replace) }, true
 }
 
 // Windows console hosts can deliver a paste one character at a time.
@@ -78,7 +97,7 @@ type pathCandidate struct {
 
 func (m *model) checkPastedPath() tea.Cmd {
 	value := m.input.Value()
-	if !imageSuffix.MatchString(strings.TrimRight(value, " \"'")) || m.room().file != nil || (!embeddedPath.MatchString(value) && !strings.Contains(value, "/")) {
+	if !imageSuffix.MatchString(strings.TrimRight(value, " \"'")) || (!embeddedPath.MatchString(value) && !strings.Contains(value, "/")) {
 		return nil
 	}
 	group := m.roomKey()

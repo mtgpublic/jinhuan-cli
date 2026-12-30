@@ -72,14 +72,20 @@ func (m *model) messageMenu(msg message, index int) tea.Cmd {
 		if m.shown[target{id, index, "photo"}] {
 			p.add("重新遮罩这张图", func() tea.Cmd { delete(m.shown, target{id, index, "photo"}); m.finish(""); return tea.ClearScreen })
 		}
-		p.add("查看图片", func() tea.Cmd { m.finish(""); return m.openPhoto(id, index) })
+		p.add("查看"+pic.kindLabel(), func() tea.Cmd { m.finish(""); return m.openPhoto(id, index) })
 		if pic.B == 0 && pic.K != "v" {
 			p.add(fmt.Sprintf("添加表情 · 第 %d 张", index+1), func() tea.Cmd { return m.addSticker(id, index, pic.U) })
 		}
 		if pic.B == 0 {
 			p.add("复制图片链接", func() tea.Cmd { return m.copyText(m.site + pic.U) })
 			if m.s != nil {
+				if pic.video() {
+					p.add("下载视频", func() tea.Cmd { return m.download(pic.V, "") })
+				}
 				p.add("下载图片", func() tea.Cmd { return m.download(pic.U, "") })
+				if safeImage(pic.O) {
+					p.add("下载打码前的原图", func() tea.Cmd { return m.download(pic.O, "") })
+				}
 			}
 		}
 	}

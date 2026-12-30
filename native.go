@@ -113,7 +113,9 @@ func (s *session) httpCall(op, path string, arg, out any) error {
 		b := data["file"].([]byte)
 		name, _ := data["name"].(string)
 		isFile := name != ""
-		if !isFile {
+		if data["video"] == true {
+			name = "video." + strings.TrimPrefix(clipType(b), "video/")
+		} else if !isFile {
 			cfg, format, e := image.DecodeConfig(bytes.NewReader(b))
 			if e != nil {
 				return e

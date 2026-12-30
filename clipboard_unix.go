@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-func clipboardImage() ([]byte, error) {
+func clipboardMedia(_ *[]string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	if runtime.GOOS == "darwin" {

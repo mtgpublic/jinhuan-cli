@@ -20,6 +20,7 @@ type region struct {
 	target
 }
 type gallery struct {
+	rawPhoto          bool
 	targets           []region
 	down              target
 	origin            image.Point
@@ -64,6 +65,8 @@ func (m *model) openPhoto(id, index int) tea.Cmd {
 			r.selected = r.messages[len(r.messages)-1].ID
 			m.followID = r.selected
 		}
+		m.stopPlayback()
+		m.rawPhoto = false
 		m.photoID = id
 		m.index = index
 		m.zoom = true
@@ -111,6 +114,9 @@ func (m *model) switchPhoto(delta int) tea.Cmd {
 	return m.openPhoto(next.id, next.index)
 }
 func (m *model) closePhoto() tea.Cmd {
+	m.stopPlayback()
+	m.rawPhoto = false
+	m.down = target{}
 	m.zoom = false
 	m.index = 0
 	m.photoID = 0
@@ -169,7 +175,7 @@ func (m *model) enlarged(p *picture, w, h int) (*picture, int, int) {
 	return &m.detail, w, h
 }
 func (m *model) preview(pic media, w, h int) []string {
-	p := m.cache[pic.U]
+	p := m.displayPicture(pic)
 	if m.scale <= 1 || p == nil || p.img == nil || pic.B != 0 {
 		return m.photo(pic, w, h)
 	}
@@ -193,13 +199,64 @@ func (m *model) lineWidth(row string) int {
 	}
 	return ansi.StringWidth(row)
 }
-func (m *model) tools(count int) string {
+func (m *model) tools(count int, pic media) string {
 	bar := " "
-	for _, item := range []struct{ title, key string }{{"A 上一张", "k"}, {"D 下一张", "j"}, {"缩放", "z"}, {"关闭", "v"}, {"S 添加表情", "s"}, {"原图", "o"}, {"重试", "r"}, {"切换显示", "p"}} {
+	type control struct{ title, key string }
+	items := []control{{"A 上一张", "k"}, {"D 下一张", "j"}, {"缩放", "z"}, {"关闭", "v"}, {"S 添加表情", "s"}, {"原图", "o"}, {"Y 保存", "y"}, {"重试", "r"}, {"切换显示", "p"}}
+	if safeImage(pic.O) {
+		label := "O 看原图"
+		if m.rawPhoto {
+			label = "O 恢复打码"
+		}
+		items = []control{{label, "o"}, {"V 关闭", "v"}, {"Y 保存", "y"}, {"A 上一张", "k"}, {"D 下一张", "j"}, {"缩放", "z"}, {"重试", "r"}, {"切换显示", "p"}}
+	}
+	if pic.playURL() != "" {
+		title, sound := "T 播放", "N 开声"
+		if p := m.player; p != nil {
+			if !p.paused {
+				title = "T 暂停"
+			}
+			if p.ended {
+				title = "T 重播"
+			}
+			if !p.muted {
+				sound = "N 静音"
+			}
+		}
+		items = []control{{title, "t"}, {"V 关闭", "v"}}
+		if m.player != nil && pic.video() {
+			items = append(items, control{sound, "n"}, control{"H -5秒", "h"}, control{"L +5秒", "l"})
+		}
+		if pic.animated() {
+			items = append(items, control{"S 添加表情", "s"})
+		}
+		items = append(items, control{"Y 保存", "y"}, control{"A 上一张", "k"}, control{"D 下一张", "j"}, control{"缩放", "z"}, control{"切换显示", "p"})
+	}
+	// Keep navigation and close visible at the minimum supported width.
+	if m.w < 86 && (pic.playURL() != "" || safeImage(pic.O)) {
+		first := items[0]
+		items = []control{first, {"V关", "v"}, {"A前", "k"}, {"D后", "j"}}
+		if pic.video() && m.player != nil {
+			sound := "N声"
+			if !m.player.muted {
+				sound = "N静"
+			}
+			items = append(items, control{sound, "n"})
+		}
+		items = append(items, control{"Y存", "y"})
+		if pic.video() && m.player != nil {
+			items = append(items, control{"H-5", "h"}, control{"L+5", "l"})
+		}
+		if pic.animated() {
+			items = append(items, control{"S表情", "s"})
+		}
+		items = append(items, control{"Z缩放", "z"}, control{"P显示", "p"})
+	}
+	for _, item := range items {
 		if count < 2 && (item.key == "k" || item.key == "j") {
 			continue
 		}
-		if item.key == "o" && m.s == nil {
+		if (item.key == "y" || item.key == "o") && m.s == nil {
 			continue
 		}
 		x := ansi.StringWidth(bar)
@@ -209,7 +266,10 @@ func (m *model) tools(count int) string {
 			break
 		}
 		m.targets = append(m.targets, region{image.Rect(x, m.h-1, end, m.h), target{action: item.key}})
-		bar += sky(label) + " "
+		bar += sky(label)
+		if m.w >= 48 || pic.playURL() == "" && !safeImage(pic.O) {
+			bar += " "
+		}
 	}
 	return bar
 }
@@ -224,13 +284,19 @@ func (m *model) viewerMouse(v tea.MouseMsg) tea.Cmd {
 		return nil
 	}
 	if v.Action == tea.MouseActionRelease {
+		clicked := m.down
+		m.down = target{}
 		m.dragging = false
+		if clicked.action != "" && m.origin == pt && clicked == m.hit(v.X, v.Y) {
+			return m.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(clicked.action)})
+		}
 		return nil
 	}
 	if v.Button != tea.MouseButtonLeft {
 		return nil
 	}
 	if v.Action == tea.MouseActionMotion {
+		m.down = target{}
 		if m.dragging && m.scale > 1 {
 			m.pan = m.pan.Add(pt.Sub(m.origin))
 			m.origin = pt
@@ -238,8 +304,11 @@ func (m *model) viewerMouse(v tea.MouseMsg) tea.Cmd {
 		}
 		return nil
 	}
-	if key := m.hit(v.X, v.Y).action; key != "" {
-		return m.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)})
+	m.down = target{}
+	if hit := m.hit(v.X, v.Y); hit.action != "" {
+		m.down = hit
+		m.origin = pt
+		return nil
 	}
 	if v.Y == m.h-1 || v.Y == m.h-3 {
 		return nil

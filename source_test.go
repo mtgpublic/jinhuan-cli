@@ -249,7 +249,11 @@ func TestTerminalSite(t *testing.T) {
 		if strings.Contains(tool[1], "cm-bot-open") {
 			click(".bs-input")
 			frame(m.siteKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("网页机器人贴图")}))
-			frame(m.siteKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(path), Paste: true}))
+			second := filepath.Join(t.TempDir(), "另一张.png")
+			if err := os.WriteFile(second, moon, 0600); err != nil {
+				t.Fatal(err)
+			}
+			frame(m.siteKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(path + "\n" + second), Paste: true}))
 			wait("document.querySelector('.bs-compose .tray:not([hidden])')")
 			click(".bs-compose [type=submit]")
 			wait("document.querySelector('.bs-input').value===''")
@@ -258,7 +262,7 @@ func TestTerminalSite(t *testing.T) {
 				t.Fatal(e)
 			}
 			sent := h.Items[len(h.Items)-1]
-			if sent.Body != "网页机器人贴图" || len(sent.pics()) != 1 || !sent.BotSpace {
+			if sent.Body != "网页机器人贴图" || len(sent.pics()) != 2 || !sent.BotSpace {
 				t.Fatal(sent)
 			}
 			click(".bs-help")

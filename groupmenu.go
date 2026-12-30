@@ -39,6 +39,23 @@ func (m *model) mainMenu() tea.Cmd {
 	p.add("收藏的表情   S", m.stickerList)
 	p.add("插入表情", func() tea.Cmd { return m.emojiMenu(message{}) })
 	p.add("粘贴图片", func() tea.Cmd { m.finish(""); return m.paste(false) })
+	if r.file != nil && r.file.source == nil {
+		p.add("待发附件", m.draftMenu)
+	}
+	p.add("添加图片或视频 · 本地路径", func() tea.Cmd {
+		return m.ask("图片或视频路径 · 最多 12 项", "", func(raw string) tea.Cmd {
+			cmd, ok := m.stagePath(raw, false)
+			if !ok {
+				return m.report(fmt.Errorf("请输入图片或视频的完整路径"))
+			}
+			if cmd != nil {
+				m.page = nil
+			} else {
+				m.page.info = m.status
+			}
+			return cmd
+		})
+	})
 	p.add("发送图片", func() tea.Cmd { m.finish(""); return m.key(tea.KeyMsg{Type: tea.KeyCtrlU}) })
 	p.add("发送文件", m.sendFile)
 	p.add("群文件", func() tea.Cmd { return m.listGroup("files", "群文件", 0) })

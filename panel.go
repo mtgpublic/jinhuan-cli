@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"image"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -16,6 +17,7 @@ type option struct {
 	run   func() tea.Cmd
 }
 type panel struct {
+	editor    *editor
 	title     string
 	rows      []option
 	pick, top int
@@ -102,6 +104,9 @@ func (m *model) report(err error) tea.Cmd {
 }
 func (m *model) panelView() string {
 	p := m.page
+	if p.editor != nil {
+		p.editor.bounds = image.Rectangle{}
+	}
 	w, h := m.w, m.h
 	lines := []string{between(mint(" "+simple(p.title)), sky("[返回] "), w-1), line(strings.Repeat("─", w-1))}
 	hint := " ↑↓ 选择   Enter 打开   Esc 返回"
@@ -135,6 +140,9 @@ func (m *model) panelView() string {
 					rows = m.reserve(p.image, w-5, h-len(lines)-2)
 				} else {
 					rows = p.image.lines(w-5, h-len(lines)-2)
+				}
+				if p.editor != nil && len(rows) > 0 {
+					p.editor.bounds = image.Rect(2, len(lines), 2+m.lineWidth(rows[0]), len(lines)+len(rows))
 				}
 				for _, row := range rows {
 					lines = append(lines, "  "+row)
@@ -199,6 +207,9 @@ func (m *model) panelMouse(v tea.MouseMsg) tea.Cmd {
 	prev := m.pressedPanel
 	m.pressedPanel = nil
 	if m.w < 38 || m.h < 10 || v.X < 0 || v.X >= m.w-1 || v.Y < 0 || v.Y >= m.h {
+		return nil
+	}
+	if p.editor != nil && p.editor.mouse(p, v) {
 		return nil
 	}
 	if v.Action == tea.MouseActionRelease {

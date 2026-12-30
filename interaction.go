@@ -124,6 +124,8 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 				return m.jump(clicked.id)
 			case "replies":
 				return m.related(message{ID: clicked.id}, "replies")
+			case "draftMenu":
+				return m.draftMenu()
 			case "draftReveal":
 				m.draftShown = m.room().file
 				return nil
@@ -133,6 +135,9 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 				return m.mainMenu()
 			case "send":
 				return m.submit()
+			case "play":
+				cmd := m.openPhoto(clicked.id, clicked.index)
+				return tea.Batch(cmd, m.playControl("t"))
 			case "photo":
 				if m.covered(clicked.id, clicked.index) {
 					cmd := m.reveal(clicked.id, clicked.index)
@@ -197,7 +202,7 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		if v.Y == 0 {
 			return m.key(tea.KeyMsg{Type: tea.KeyTab})
 		}
-		if hit := m.hit(v.X, v.Y); hit.action == "latest" || hit.action == "more" || hit.action == "send" || hit.action == "draftReveal" {
+		if hit := m.hit(v.X, v.Y); hit.action == "latest" || hit.action == "more" || hit.action == "send" || hit.action == "draftReveal" || hit.action == "draftMenu" {
 			m.down = hit
 			m.origin = image.Pt(v.X, v.Y)
 			return nil

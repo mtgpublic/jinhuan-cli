@@ -24,8 +24,8 @@ type group struct {
 	Unread          int
 }
 type media struct {
-	U, K, N string
-	B       int
+	U, K, N, V, O string
+	B, C          int
 }
 type user struct{ Name, Username string }
 
@@ -234,6 +234,9 @@ func (s *session) postFile(g int, body string, reply int, file []byte, name stri
 		}
 		data["media"] = []any{map[string]any{"key": uploaded.Key, "name": name, "w": uploaded.W, "h": uploaded.H}}
 	}
+	return s.sendPayload(g, data)
+}
+func (s *session) sendPayload(g int, data dict) (message, error) {
 	var sent struct{ Message message }
 	e := s.call("POST", fmt.Sprintf("/api/chat/groups/%d/messages", g), data, &sent)
 	if e == nil && sent.Message.ID == 0 {

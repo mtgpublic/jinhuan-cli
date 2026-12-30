@@ -95,7 +95,7 @@ func (m *model) photo(pic media, w, h int) []string {
 	if pic.B != 0 {
 		return []string{muted("已模糊 · 请在网站查看")}
 	}
-	p := m.cache[pic.U]
+	p := m.displayPicture(pic)
 	if p == nil {
 		return []string{muted("图片 · 选中查看")}
 	}
@@ -190,6 +190,11 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 			first := pics[0]
 			first.B = 0
 			rows = m.photo(first, pw, ph)
+			if first.playURL() != "" {
+				label := "[播放" + first.kindLabel() + "]"
+				links[len(lines)] = []region{{image.Rect(5, 0, 5+ansi.StringWidth(label), 1), target{msg.ID, 0, "play"}}}
+				lines = append(lines, body+sky(label))
+			}
 		}
 		for _, s := range rows {
 			links[len(lines)] = []region{{image.Rect(5, 0, 5+m.lineWidth(s), 1), target{msg.ID, 0, "photo"}}}
@@ -349,6 +354,7 @@ func (m *model) View() string {
 				return m.viewer(msg, pics)
 			}
 		}
+		m.stopPlayback()
 		m.zoom = false
 		m.followID = 0
 		m.resetScale()
@@ -408,15 +414,34 @@ func (m *model) View() string {
 		if r.file.source != nil {
 			label += fmt.Sprintf("收藏附件 × %d", len(r.file.source.Media))
 		} else {
-			label += fmt.Sprintf("待发送图片 %d×%d", r.file.width, r.file.height)
+			label += "待发送" + r.file.label()
+			if n := len(r.file.items()); n > 1 {
+				label = fmt.Sprintf("待发送 %d 个附件", n)
+				if r.file.car {
+					label += " · 轮播"
+				}
+				for _, item := range r.file.items() {
+					if item.original != nil {
+						label += " · 含原图"
+						break
+					}
+				}
+			}
 		}
+	}
+	if r.file != nil && r.file.source == nil {
+		label = "      " + label
 	}
 	divider := line("──────") + muted(" "+label+" ") + line(strings.Repeat("─", max(0, w-9-ansi.StringWidth(label))))
 	if label == "" {
 		divider = line(strings.Repeat("─", w-1))
 	}
 	if m.status != "" {
-		divider = gold("       " + simple(m.status))
+		padding := "       "
+		if r.file != nil && r.file.source == nil {
+			padding += "      "
+		}
+		divider = gold(padding + simple(m.status))
 	}
 	hasDraft := m.input.Value() != "" || r.file != nil
 	if r.ahead || m.scroll > 0 || r.selected != 0 && r.current() < len(r.messages)-1 {
@@ -434,6 +459,10 @@ func (m *model) View() string {
 	}
 	m.targets = append(m.targets, region{image.Rect(0, len(lines), 6, len(lines)+1), target{action: "more"}})
 	divider = sky("[菜单]") + ansi.Cut(divider, 6, w-1)
+	if r.file != nil && r.file.source == nil {
+		m.targets = append(m.targets, region{image.Rect(6, len(lines), 12, len(lines)+1), target{action: "draftMenu"}})
+		divider = sky("[菜单][附件]") + ansi.Cut(divider, 12, w-1)
+	}
 	lines = append(lines, divider)
 	if m.masked && r.file != nil && r.file.source == nil && m.draftShown != r.file {
 		m.targets = append(m.targets, region{image.Rect(3, len(lines), 31, len(lines)+1), target{action: "draftReveal"}})
@@ -493,12 +522,15 @@ func (m *model) header() string {
 func (m *model) viewer(msg message, pics []media) string {
 	w, h := m.w, m.h
 	pic := pics[m.index]
+	if m.rawPhoto {
+		pic.U = pic.originalURL()
+	}
 	author := msg.User.label()
 	if msg.Mine {
 		author = "你"
 	}
 	album, pos := m.album()
-	caption := fmt.Sprintf(" 图片预览  [%d/%d]  ·  %s  ·  #%d ", pos+1, len(album), simple(author), msg.ID)
+	caption := fmt.Sprintf(" %s预览  [%d/%d]  ·  %s  ·  #%d ", pic.kindLabel(), pos+1, len(album), simple(author), msg.ID)
 	title := ansi.Truncate(strings.ReplaceAll(caption, "\n", " "), w-8, "…")
 	lines := []string{m.header(), line(" ╭─") + light(title) + line(strings.Repeat("─", max(0, w-5-ansi.StringWidth(title)))+"╮")}
 	body := []string{muted("[图片已遮罩 · 点击揭开]")}
@@ -536,10 +568,20 @@ func (m *model) viewer(msg message, pics []media) string {
 	if p := m.cache[pic.U]; p != nil && pic.B == 0 {
 		info = p.info
 	}
+	if safeImage(pic.O) {
+		if m.rawPhoto {
+			info = "原图 · " + info
+		} else {
+			info = "已打码 · " + info
+		}
+	}
+	if m.player != nil {
+		info = m.player.label()
+	}
 	detail := between(" "+info, fmt.Sprintf("%s  %.0f%% ", protocol, max(1.0, m.scale)*100), w-5)
 	if m.status != "" {
 		detail = fit(" "+simple(m.status), w-5)
 	}
-	lines = append(lines, line(" │")+muted(detail)+line("│"), line(" ╰"+strings.Repeat("─", w-5)+"╯"), m.tools(len(album)))
+	lines = append(lines, line(" │")+muted(detail)+line("│"), line(" ╰"+strings.Repeat("─", w-5)+"╯"), m.tools(len(album), pic))
 	return screen(lines, w, h)
 }

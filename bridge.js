@@ -43,13 +43,13 @@ async (origin, op, path, arg) => {
       const bytes = Uint8Array.from(atob(arg.file), c=>c.charCodeAt(0))
       const blob = new Blob([bytes])
       let w=0,h=0
-      if(!arg.name){
+      if(!arg.name&&!arg.video){
         const bitmap=await createImageBitmap(blob)
         w=bitmap.width;h=bitmap.height
         bitmap.close()
       }
       const form = new FormData()
-      form.set('file',blob,arg.name||'image')
+      form.set('file',blob,arg.name||(arg.video?'video':'image'))
       if(arg.name)form.set('as','file')
       form.set('for','chat')
       form.set('nonce',arg.nonce)

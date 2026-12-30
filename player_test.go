@@ -1,0 +1,195 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	cd "github.com/chromedp/chromedp"
+)
+
+func sampleMovie(t *testing.T, ctx context.Context) []byte {
+	t.Helper()
+	d := newDecoder(ctx)
+	defer d.close()
+	encoded, e := cd.Run(d.ctx, cd.Evaluate[string](`(async()=>{
+ const c=document.createElement("canvas"),g=c.getContext("2d")
+ c.width=160;c.height=90
+ const recorder=new MediaRecorder(c.captureStream(12),{mimeType:"video/webm;codecs=vp8"})
+ const done=new Promise(resolve=>recorder.ondataavailable=e=>resolve(e.data))
+ recorder.start()
+ for(let i=0;i<36;i++){
+ g.fillStyle=i%2?'#215bb1':'#e78033'
+ g.fillRect(0,0,160,90)
+ g.fillStyle='white';g.fillRect(i*4,20,10,40)
+ await new Promise(r=>setTimeout(r,90))
+ }
+ recorder.stop()
+ const reader=new FileReader()
+ return new Promise(async resolve=>{reader.onload=()=>resolve(reader.result.split(',')[1]);reader.readAsDataURL(await done)})
+ })()`, cd.EvalAwaitPromise))
+	if e != nil {
+		t.Fatal(e)
+	}
+	clip, e := base64.StdEncoding.DecodeString(encoded)
+	if e != nil || clipType(clip) != "video/webm" {
+		t.Fatalf("recording %d bytes %v", len(clip), e)
+	}
+	return clip
+}
+func pasteFiles(t *testing.T, m *model, names ...string) {
+	t.Helper()
+	raw := "\"" + strings.Join(names, "\" \"") + "\""
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Paste: true, Runes: []rune(raw)})
+	runCmd(t, m, cmd)
+	if strings.Contains(m.input.Value(), names[0]) {
+		t.Fatal("path in draft")
+	}
+}
+func TestAttachmentTray(t *testing.T) {
+	m := newModel(context.Background(), defaultSite, "demo")
+	m.w, m.h = 102, 32
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "文件 一.png"), filepath.Join(dir, "文件 二.png")
+	if os.WriteFile(a, dusk, 0600) != nil || os.WriteFile(b, moon, 0600) != nil {
+		t.Fatal("fixtures")
+	}
+	m.input.SetValue("配文")
+	pasteFiles(t, m, a, b)
+	panelContains(t, m, "待发送 2 个附件", "配文")
+	clickControl(t, m, "draftMenu", 0)
+	choose(t, m, "2 ·")
+	choose(t, m, "向前移动")
+	if !bytes.Equal(m.room().file.data, moon) {
+		t.Fatal("order")
+	}
+	choose(t, m, "2 ·")
+	choose(t, m, "移除附件")
+	choose(t, m, "继续输入")
+	pasteFiles(t, m, a)
+	pasteFiles(t, m, b, filepath.Join(dir, "missing.png"))
+	if len(m.room().file.items()) != 2 || m.input.Value() != "配文" {
+		t.Fatal("partial append")
+	}
+	clickControl(t, m, "send", 0)
+	sent := m.room().messages[m.room().current()]
+	if len(sent.pics()) != 2 || sent.Body != "配文" {
+		t.Fatal(sent)
+	}
+	pasteFiles(t, m, a, a, a, a, a, a, a, a, a, a, a, a)
+	pasteFiles(t, m, b)
+	if len(m.room().file.items()) != 12 || !strings.Contains(m.status, "12") {
+		t.Fatal(m.status)
+	}
+}
+func checkMovie(t *testing.T, a, b *model) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	clip := sampleMovie(t, a.ctx)
+	path := filepath.Join(dir, "测试 视频.webm")
+	still := filepath.Join(dir, "测试 图片.png")
+	if os.WriteFile(path, clip, 0600) != nil || os.WriteFile(still, moon, 0600) != nil {
+		t.Fatal("fixtures")
+	}
+	for _, m := range []*model{a, b} {
+		m.w, m.h = 118, 40
+		m.page = nil
+		m.input.Reset()
+		m.rooms = map[int]*room{}
+		m.bot = false
+	}
+	a.input.SetValue("视频配文")
+	pasteFiles(t, a, path, still)
+	if a.room().file == nil || a.room().file.poster == nil {
+		t.Fatal(a.status)
+	}
+	clickControl(t, a, "send", 0)
+	if len(a.room().messages) == 0 {
+		t.Fatal(a.status)
+	}
+	sent := a.room().messages[a.room().current()]
+	if sent.Body != "视频配文" || len(sent.pics()) != 2 || !sent.pics()[0].video() {
+		t.Fatal(sent)
+	}
+	runCmd(t, b, b.refresh(0))
+	b.room().selected = sent.ID
+	b.View()
+	runCmd(t, b, clickAt(b, findButton(t, b, "photo", sent.ID, 0)))
+	panelContains(t, b, "视频预览", "T 播放")
+	defer b.stopPlayback()
+	press := func(key string) {
+		t.Helper()
+		b.View()
+		cmd := clickAt(b, findButton(t, b, key, 0, 0))
+		if cmd != nil {
+			v := cmd()
+			if _, ok := v.(clipResult); ok {
+				b.Update(v)
+			} else {
+				runCmd(t, b, func() tea.Msg { return v })
+			}
+		}
+	}
+	press("t")
+	if b.player == nil || !b.player.ready || b.player.picture == nil {
+		t.Fatal("start", b.status)
+	}
+	b.Update(tea.WindowSizeMsg{Width: 38, Height: 12})
+	b.View()
+	for _, key := range []string{"t", "v", "k", "j", "n", "y"} {
+		findButton(t, b, key, 0, 0)
+	}
+	b.Update(tea.WindowSizeMsg{Width: 118, Height: 40})
+	first := b.player.time
+	time.Sleep(300 * time.Millisecond)
+	press("t")
+	if !b.player.paused || b.player.time <= first {
+		t.Fatal("pause", b.player.time)
+	}
+	press("n")
+	if b.player.muted {
+		t.Fatal("unmute")
+	}
+	press("h")
+	if b.player == nil || b.player.time > 0.2 {
+		t.Fatal("seek", b.status)
+	}
+	press("l")
+	if b.player == nil || b.player.time < 1 {
+		t.Fatal("forward", b.status)
+	}
+	press("h")
+	press("y")
+	saved, e := filepath.Glob(filepath.Join(dir, "Downloads", "*"))
+	if e != nil || len(saved) != 1 {
+		t.Fatal("save", e, b.status)
+	}
+	raw, e := os.ReadFile(saved[0])
+	if e != nil || !bytes.Equal(raw, clip) {
+		t.Fatal("saved wrong content", e)
+	}
+	press("j")
+	if b.player != nil || b.index != 1 {
+		t.Fatal("playing off-screen")
+	}
+	press("v")
+	if b.zoom {
+		t.Fatal("close")
+	}
+	runCmd(t, b, b.toggleMask())
+	b.View()
+	for _, r := range b.targets {
+		if r.id == sent.ID && r.action == "play" {
+			t.Fatal("cover bypass")
+		}
+	}
+	runCmd(t, b, b.toggleMask())
+	t.Log("video and picture shared one message", sent.ID, fmt.Sprint(len(clip))+" bytes")
+}
