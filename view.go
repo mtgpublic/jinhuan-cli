@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"image"
 	"strings"
 	"time"
 )
@@ -109,7 +110,8 @@ func (m *model) photo(pic media, w, h int) []string {
 	}
 	return p.lines(w, h)
 }
-func (m *model) block(msg message, w, h int, selected bool) []string {
+func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][]region) {
+	links := map[int][]region{}
 	name := simple(msg.User.label())
 	if name == "" {
 		name = "群消息"
@@ -126,9 +128,25 @@ func (m *model) block(msg message, w, h int, selected bool) []string {
 		prefix = mint("> ")
 	}
 	lines := []string{prefix + meta + "   " + author, ""}
+	left := ansi.StringWidth(prefix+meta) + 3
+	links[0] = []region{{image.Rect(left, 0, left+ansi.StringWidth(author), 1), target{msg.ID, 0, "mention"}}}
+	if !msg.Deleted {
+		for _, button := range []struct{ label, key string }{{"[回复]", "r"}, {"[+1]", "1"}} {
+			if button.key == "1" && strings.TrimSpace(msg.Body) == "" {
+				continue
+			}
+			x := ansi.StringWidth(lines[0]) + 2
+			end := x + ansi.StringWidth(button.label)
+			if end >= w-1 {
+				break
+			}
+			links[0] = append(links[0], region{image.Rect(x, 0, end, 1), target{msg.ID, 0, button.key}})
+			lines[0] += "  " + muted(button.label)
+		}
+	}
 	body := "     "
 	if msg.Deleted {
-		return append(lines, body+muted("消息已撤回"), "", "")
+		return append(lines, body+muted("消息已撤回"), "", ""), links
 	}
 	if msg.Reply != nil {
 		lines = append(lines, body+muted(fit("回复  "+simple(msg.Reply.Text), w-8)))
@@ -153,16 +171,29 @@ func (m *model) block(msg message, w, h int, selected bool) []string {
 			lines = append(lines, "")
 		}
 		for _, s := range m.photo(pics[0], pw, ph) {
+			links[len(lines)] = []region{{image.Rect(5, 0, 5+m.lineWidth(s), 1), target{msg.ID, 0, "photo"}}}
 			lines = append(lines, body+s)
 		}
 		if len(pics) > 1 {
-			lines = append(lines, body+muted(fmt.Sprintf("%d 张图片 · v 查看全部", len(pics))))
+			for j := 0; j < len(pics); {
+				row := body
+				for ; j < len(pics); j++ {
+					label := fmt.Sprintf("[%d] ", j+1)
+					left := ansi.StringWidth(row)
+					if j > 0 && left > len(body) && left+len(label) >= w-1 {
+						break
+					}
+					links[len(lines)] = append(links[len(lines)], region{image.Rect(left, 0, left+len(label)-1, 1), target{msg.ID, j, "photo"}})
+					row += sky(label)
+				}
+				lines = append(lines, row)
+			}
 		}
 	}
 	if len(lines) == 2 {
 		lines = append(lines, body+muted("此消息请在网页端查看"))
 	}
-	return append(lines, "", "")
+	return append(lines, "", ""), links
 }
 func (m *model) feed(w, h int) []string {
 	m.hits = make([]int, h)
@@ -180,7 +211,7 @@ func (m *model) feed(w, h int) []string {
 	current := r.current()
 	for i := current; i >= 0 && end > 0; i-- {
 		msg := r.messages[i]
-		block := m.block(msg, w, h, i == current || msg.ID == m.contextID)
+		block, links := m.block(msg, w, h, i == current || msg.ID == m.contextID)
 		if i == current {
 			// Include the separator while moving between adjacent messages.
 			endRow := len(block) - 2 - min(m.scroll, len(block)-1)
@@ -193,18 +224,26 @@ func (m *model) feed(w, h int) []string {
 			block = block[:len(block)-trim]
 			trim = 0
 		}
-		if len(block) > end {
-			if end >= 3 {
-				block = append(block[:1], block[len(block)-end+1:]...)
-			} else {
-				block = block[len(block)-end:]
-			}
+		start := max(0, len(block)-end)
+		visible := block[start:]
+		if start > 0 && end >= 3 {
+			visible[0] = block[0]
 		}
-		for j := end - len(block); j < end; j++ {
-			if block[j-end+len(block)] != "" {
+		for n, row := range visible {
+			j := end - len(visible) + n
+			original := start + n
+			if start > 0 && end >= 3 && n == 0 {
+				original = 0
+			}
+			if row != "" {
 				m.hits[j] = msg.ID
 			}
+			for _, link := range links[original] {
+				link.Rectangle = link.Add(image.Pt(0, j+3))
+				m.targets = append(m.targets, link)
+			}
 		}
+		block = visible
 		end -= len(block)
 		lines = append(block, lines...)
 	}
@@ -212,6 +251,7 @@ func (m *model) feed(w, h int) []string {
 }
 func (m *model) View() string {
 	m.frames = nil
+	m.targets = nil
 	w, h := m.w, m.h
 	if w < 38 || h < 10 {
 		return screen([]string{"请放大终端窗口（至少 38 × 10）"}, w, h)
@@ -230,22 +270,28 @@ func (m *model) View() string {
 			"  b / n     向上 / 向下翻阅长消息",
 			"  r         回复选中消息",
 			"  1 / +     直接复读正文，@ 搜索成员",
-			"  鼠标      滚轮、左键拖动、右键菜单",
+			"  鼠标      点击看图、点击昵称 @、右键菜单",
 			"  y         粘贴图片，也可用 Ctrl+V",
 			"  u         输入本地图片路径",
 			"  v         预览图片，j/k 切图，o 打开原图",
+			"  看图      双击或滚轮缩放，拖动平移，点空白关闭",
 			"  t         缩略图大小：自动 / 小 / 大",
 			"  x         取消回复、移除图片或回到最新",
 			"  l         刷新整个界面",
 			"  q         退出程序", "", muted("  按任意键返回")}, w, h)
 	}
 	r := m.room()
-	if m.zoom && r.current() >= 0 {
-		msg := r.messages[r.current()]
-		pics := msg.pics()
-		if m.index < len(pics) {
-			return m.viewer(msg, pics)
+	if m.zoom {
+		if i := m.photoMessage(); i >= 0 {
+			msg := r.messages[i]
+			pics := msg.pics()
+			if m.index < len(pics) && pics[m.index].B == 0 {
+				return m.viewer(msg, pics)
+			}
 		}
+		m.zoom = false
+		m.followID = 0
+		m.resetScale()
 	}
 	rule := func(title string) string {
 		return line("── ") + muted(title) + line(" "+strings.Repeat("─", max(0, w-ansi.StringWidth(title)-6)))
@@ -270,7 +316,13 @@ func (m *model) View() string {
 		lines = append(lines, "")
 	}
 	m.overlay(lines, len(lines))
-	lines = append(lines, rule("发送消息"))
+	divider := rule("发送消息")
+	if m.input.Value() != "" || r.file != nil {
+		x := w - 9
+		m.targets = append(m.targets, region{image.Rect(x, len(lines), x+6, len(lines)+1), target{action: "send"}})
+		divider = fit(divider, x) + mint("[发送]")
+	}
+	lines = append(lines, divider)
 	for _, s := range preview {
 		lines = append(lines, "   "+s)
 	}
@@ -347,12 +399,19 @@ func (m *model) viewer(msg message, pics []media) string {
 	if msg.Mine {
 		author = "你"
 	}
-	caption := fmt.Sprintf(" 图片预览  [%d/%d]  ·  %s  ·  #%d ", m.index+1, len(pics), simple(author), msg.ID)
+	album, pos := m.album()
+	caption := fmt.Sprintf(" 图片预览  [%d/%d]  ·  %s  ·  #%d ", pos+1, len(album), simple(author), msg.ID)
 	title := ansi.Truncate(strings.ReplaceAll(caption, "\n", " "), w-8, "…")
 	lines := []string{m.header(), line(" ╭─") + light(title) + line(strings.Repeat("─", max(0, w-5-ansi.StringWidth(title)))+"╮")}
-	body := m.photo(pic, w-10, h-7)
+	body := m.preview(pic, w-10, h-7)
 	rows := h - 5
 	gap := max(0, (rows-len(body))/2)
+	width := 0
+	for _, s := range body {
+		width = max(width, m.lineWidth(s))
+	}
+	left := (w - width) / 2
+	m.bounds = image.Rect(left, gap+2, left+width, gap+2+len(body))
 	for j := 0; j < rows; j++ {
 		s := ""
 		if j >= gap && j-gap < len(body) {
@@ -375,14 +434,10 @@ func (m *model) viewer(msg message, pics []media) string {
 	if p := m.cache[pic.U]; p != nil && pic.B == 0 {
 		info = p.info
 	}
-	controls := "  p 切换  v 返回 "
-	if m.s != nil {
-		controls = "  p 切换  o 原图  v 返回 "
-	}
-	detail := between(" "+info, protocol+controls, w-5)
+	detail := between(" "+info, fmt.Sprintf("%s  %.0f%% ", protocol, max(1.0, m.scale)*100), w-5)
 	if m.status != "" {
 		detail = fit(" "+simple(m.status), w-5)
 	}
-	lines = append(lines, line(" │")+muted(detail)+line("│"), line(" ╰"+strings.Repeat("─", w-5)+"╯"), muted(" j/k 切图   r 重试   v 或 Esc 返回"))
+	lines = append(lines, line(" │")+muted(detail)+line("│"), line(" ╰"+strings.Repeat("─", w-5)+"╯"), m.tools())
 	return screen(lines, w, h)
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	tea "github.com/charmbracelet/bubbletea"
+	"image"
 	"strings"
 	"time"
 	"unicode"
@@ -61,22 +62,68 @@ func (m *model) contextKey(key string) tea.Cmd {
 }
 
 func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
-	if v.Action == tea.MouseActionRelease {
-		m.dragging = false
+	if m.help && v.Action == tea.MouseActionPress {
+		m.help = false
 		return nil
 	}
-	if m.menu || m.help || m.zoom || m.sending || m.pasting || m.h < 10 || m.w < 38 || (m.mode != "chat" && m.mode != "demo") {
+	if m.help || m.sending || m.pasting || m.h < 10 || m.w < 38 || (m.mode != "chat" && m.mode != "demo") {
+		return nil
+	}
+	if m.zoom {
+		return m.viewerMouse(v)
+	}
+	if m.menu {
+		if v.Action != tea.MouseActionPress {
+			return nil
+		}
+		start, count := m.menuPage()
+		top := max(0, (m.h-count-6)/2) + 3
+		switch v.Button {
+		case tea.MouseButtonWheelUp:
+			m.choice = max(0, m.choice-1)
+		case tea.MouseButtonWheelDown:
+			m.choice = min(len(m.groups)-1, m.choice+1)
+		case tea.MouseButtonLeft:
+			if v.Y >= top && v.Y < top+count {
+				return m.change(start + v.Y - top)
+			}
+			m.menu = false
+		}
+		return nil
+	}
+	if v.Action == tea.MouseActionRelease {
+		clicked := m.down
+		m.down = target{}
+		m.dragging = false
+		if clicked.action != "" && clicked == m.hit(v.X, v.Y) && image.Pt(v.X, v.Y) == m.origin {
+			switch clicked.action {
+			case "send":
+				return m.submit()
+			case "photo":
+				return m.openPhoto(clicked.id, clicked.index)
+			case "1", "r":
+				m.contextID = clicked.id
+				return m.contextKey(clicked.action)
+			case "mention":
+				m.contextID = clicked.id
+				return m.contextKey("a")
+			}
+		}
 		return nil
 	}
 	if v.Action == tea.MouseActionMotion {
 		if !m.dragging || v.Button != tea.MouseButtonLeft {
 			return nil
 		}
+		if image.Pt(v.X, v.Y) != m.origin {
+			m.down = target{}
+		}
 		delta := v.Y - m.dragY
 		m.dragY = v.Y
 		return m.moveRows(delta)
 	}
 	m.dragging = false
+	m.down = target{}
 	if m.contextID != 0 {
 		if v.Button == tea.MouseButtonLeft && v.Y == m.menuY && v.X >= 0 && v.X < 36 {
 			return m.contextKey([]string{"r", "a", "1"}[v.X/12])
@@ -95,6 +142,24 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		m.mention = false
 		return nil
 	}
+	if v.Button == tea.MouseButtonLeft {
+		if v.Y == 0 && v.X >= m.w-10 && !m.typing && m.w >= 60 {
+			m.help = true
+			return nil
+		}
+		if v.Y == 0 {
+			return m.key(tea.KeyMsg{Type: tea.KeyTab})
+		}
+		if hit := m.hit(v.X, v.Y); hit.action == "send" {
+			m.down = hit
+			m.origin = image.Pt(v.X, v.Y)
+			return nil
+		}
+		if v.Y == m.h-2 {
+			m.typing = true
+			return nil
+		}
+	}
 	y := v.Y - 3
 	if y < 0 || y >= len(m.hits) {
 		return nil
@@ -111,6 +176,8 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 	case tea.MouseButtonLeft:
 		m.dragging = true
 		m.dragY = v.Y
+		m.origin = image.Pt(v.X, v.Y)
+		m.down = m.hit(v.X, v.Y)
 	}
 	return nil
 }
@@ -125,7 +192,10 @@ func (m *model) moveRows(delta int) tea.Cmd {
 	}
 	frames := m.frames
 	defer func() { m.frames = frames }()
-	height := func(i int) int { return len(m.block(r.messages[i], m.w, max(3, len(m.hits)), false)) }
+	height := func(i int) int {
+		block, _ := m.block(r.messages[i], m.w, max(3, len(m.hits)), false)
+		return len(block)
+	}
 	off := min(m.scroll, height(i)-1) + delta
 	for off >= height(i) {
 		if i == 0 {

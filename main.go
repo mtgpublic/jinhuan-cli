@@ -18,7 +18,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.3.0"
+const version = "0.4.0"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -34,6 +34,7 @@ type room struct {
 	since           int64
 }
 type model struct {
+	gallery
 	interaction
 	book                                     reading
 	typing, blocks                           bool
@@ -230,12 +231,16 @@ func (m *model) images() tea.Cmd {
 	r := m.room()
 	keep := map[string]bool{}
 	var urls []string
-	for i := r.current(); i >= 0 && i >= r.current()-10; i-- {
+	current := r.current()
+	if m.zoom {
+		current = m.photoMessage()
+	}
+	for i := current; i >= 0 && i >= current-10; i-- {
 		pics := r.messages[i].pics()
 		if len(pics) == 0 {
 			continue
 		}
-		if m.zoom && i == r.current() && m.index < len(pics) {
+		if m.zoom && i == current && m.index < len(pics) {
 			pics = pics[m.index : m.index+1]
 		} else {
 			pics = pics[:1]
@@ -366,6 +371,8 @@ func (m *model) submit() tea.Cmd {
 func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := raw.(type) {
 	case tea.WindowSizeMsg:
+		m.down = target{}
+		m.dragging = false
 		m.w, m.h = windowBounds(v.Width, v.Height)
 		m.input.Width = max(8, m.w-7)
 		if m.mode == "name" || m.mode == "password" {
@@ -625,10 +632,9 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 	i := r.current()
 	if m.zoom {
 		if key == "esc" || key == "v" || key == "q" || key == "enter" || key == "ctrl+g" {
-			m.zoom = false
-			m.index = 0
-			return m.images()
+			return m.closePhoto()
 		}
+		i = m.photoMessage()
 		if i < 0 || len(r.messages[i].pics()) == 0 {
 			m.zoom = false
 			return nil
@@ -639,13 +645,28 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		case "p":
 			if m.cell.w > 0 {
 				m.blocks = !m.blocks
+				m.resetScale()
 			} else {
 				m.status = "终端未报告 Sixel 支持，可用 o 打开原图"
 			}
 		case "k", "left":
-			m.index = max(0, m.index-1)
+			return m.switchPhoto(-1)
 		case "j", "right":
-			m.index = min(len(pics)-1, m.index+1)
+			return m.switchPhoto(1)
+		case "z", "0", "+", "=", "-":
+			center := m.bounds.Min.Add(m.bounds.Max).Div(2)
+			switch key {
+			case "+", "=":
+				m.magnify(1.25, center)
+			case "-":
+				m.magnify(.8, center)
+			default:
+				if m.scale > 1 || key == "0" {
+					m.resetScale()
+				} else {
+					m.magnify(2, center)
+				}
+			}
 		case "r":
 			u := pics[m.index].U
 			if p := m.cache[u]; p != nil && p.err != nil {
@@ -776,15 +797,7 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		for ; i >= 0; i-- {
 			pics := r.messages[i].pics()
 			if len(pics) > 0 {
-				r.selected = r.messages[i].ID
-				m.index = 0
-				m.zoom = true
-				if pics[0].B != 0 {
-					m.zoom = false
-					m.status = "此图片设置了模糊，请在网站查看"
-					return nil
-				}
-				return m.images()
+				return m.openPhoto(r.messages[i].ID, 0)
 			}
 		}
 		m.status = "当前没有可预览的图片"
