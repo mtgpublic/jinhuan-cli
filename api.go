@@ -65,6 +65,7 @@ func safeImage(s string) bool {
 }
 
 type history struct {
+	MoreAfter      bool `json:"more_after"`
 	Items, Changed []message
 	More           bool
 	Now            int64
@@ -75,10 +76,11 @@ type history struct {
 var errAccess = errors.New("群聊访问权限已变化，请重新登录")
 
 type session struct {
-	native *nativeClient
-	ctx    context.Context
-	origin string
-	close  func()
+	account string
+	native  *nativeClient
+	ctx     context.Context
+	origin  string
+	close   func()
 }
 type response struct {
 	Status int
@@ -147,6 +149,7 @@ func login(ctx context.Context, origin string, headless bool) (*session, []group
 		if err := s.call("panel", "", nil, nil); err != nil {
 			return nil, nil, err
 		}
+		s.account = data.User.Username
 		ok = true
 		return s, list.Groups, nil
 	}

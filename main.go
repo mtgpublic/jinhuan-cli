@@ -18,10 +18,14 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
+	ahead           bool
+	members         []user
+	fetching        bool
+	fetched         time.Time
 	file            *attachment
 	messages        []message
 	draft           string
@@ -30,6 +34,8 @@ type room struct {
 	since           int64
 }
 type model struct {
+	interaction
+	book                                     reading
 	typing, blocks                           bool
 	pasting                                  bool
 	cell                                     cellSize
@@ -64,10 +70,11 @@ type update struct {
 	err                           error
 }
 type posted struct {
-	m    message
-	err  error
-	img  image.Image
-	info string
+	repeated bool
+	m        message
+	err      error
+	img      image.Image
+	info     string
 }
 type notice string
 
@@ -103,10 +110,10 @@ func (m *model) demo() {
 	m.groups = []group{{ID: 1, Name: "迷友", Online: 23, Members: 43, Notice: "周末摄影分享，来晒一张你拍的日落吧。"}, {ID: 2, Name: "摄影小组", Unread: 3}, {ID: 3, Name: "夜猫子"}}
 	m.g = 1
 	m.rooms[1] = &room{messages: []message{
-		{ID: 119446, Created: time.Now().Add(-5 * time.Minute).Unix(), User: user{Name: "白茶"}, Body: "刚下班，今天的晚霞好漂亮。"},
-		{ID: 119447, Created: time.Now().Add(-3 * time.Minute).Unix(), User: user{Name: "空山"}, Body: "湖边的日落是不是特别好看？"},
-		{ID: 119448, Created: time.Now().Add(-time.Minute).Unix(), User: user{Name: "小屿"}, Body: "分享一张刚画好的湖边日落。", Media: []media{{U: "/img/demo"}}},
-		{ID: 119449, Created: time.Now().Unix(), User: user{Name: "你"}, Body: "这张我想留着做壁纸！", Mine: true},
+		{ID: 119446, Created: time.Now().Add(-5 * time.Minute).Unix(), User: user{Username: "tea", Name: "白茶"}, Body: "刚下班，今天的晚霞好漂亮。"},
+		{ID: 119447, Created: time.Now().Add(-3 * time.Minute).Unix(), User: user{Username: "mountain", Name: "空山"}, Body: "湖边的日落是不是特别好看？"},
+		{ID: 119448, Created: time.Now().Add(-time.Minute).Unix(), User: user{Username: "island", Name: "小屿"}, Body: "分享一张刚画好的湖边日落。", Media: []media{{U: "/img/demo"}}},
+		{ID: 119449, Created: time.Now().Unix(), User: user{Username: "me", Name: "你"}, Body: "这张我想留着做壁纸！", Mine: true},
 	}}
 	img, _, _ := image.Decode(bytes.NewReader(dusk))
 	m.cache["/img/demo"] = &picture{img: img, url: "/img/demo", info: imageInfo(img, "png", len(dusk))}
@@ -162,6 +169,11 @@ func (m *model) refresh(before int) tea.Cmd {
 	m.loading = true
 	r := m.room()
 	after, since := r.after, r.since
+	anchor, ahead := r.selected, r.ahead
+	if ahead && before == 0 && len(r.messages)-r.current() > 10 {
+		m.loading = false
+		return nil
+	}
 	s, g, n := m.s, m.g, m.serial
 	last, ws := m.lastRead, m.lastSocket
 	return func() tea.Msg {
@@ -169,7 +181,7 @@ func (m *model) refresh(before int) tea.Cmd {
 		if before != 0 {
 			after = 0
 			since = 0
-		} else if !last.IsZero() {
+		} else if !ahead && !last.IsZero() {
 			var state socketState
 			if err := s.call("state", "", g, &state); err != nil {
 				result.err = err
@@ -186,6 +198,21 @@ func (m *model) refresh(before int) tea.Cmd {
 		}
 		result.read = true
 		result.h, result.err = s.read(g, after, since, before)
+		if result.err == nil && before == 0 {
+			if ahead {
+				result.h.MoreAfter = result.h.More
+			}
+			if after == 0 && anchor > 0 && len(result.h.Items) > 0 && anchor < result.h.Items[0].ID {
+				var window history
+				result.err = s.call("GET", fmt.Sprintf("/api/chat/groups/%d/messages?around=%d", g, anchor), nil, &window)
+				if result.err == nil && len(window.Items) > 0 {
+					result.h = window
+				}
+			}
+			if result.h.MoreAfter {
+				return result
+			}
+		}
 		if result.err == nil && before == 0 && result.h.Cursor == nil && (last.IsZero() || result.live) {
 			result.live = false
 			_ = s.call("unsubscribe", "", nil, nil)
@@ -246,6 +273,7 @@ func (m *model) change(i int) tea.Cmd {
 	if m.g == m.groups[i].ID {
 		return nil
 	}
+	m.remember()
 	m.room().draft = m.input.Value()
 	m.g = m.groups[i].ID
 	m.input.SetValue(m.room().draft)
@@ -261,7 +289,8 @@ func (m *model) change(i int) tea.Cmd {
 		m.room().messages = nil
 		m.room().after = 0
 		m.room().since = 0
-		m.room().selected = 0
+		m.room().ahead = false
+		m.restore()
 	}
 	return tea.Batch(m.refresh(0), m.images())
 }
@@ -320,7 +349,7 @@ func (m *model) submit() tea.Cmd {
 			msg, e := s.post(g, text, reply, file)
 			return posted{m: msg, err: e}
 		}
-		msg := message{ID: id, Body: text, Mine: true, User: user{Name: "你"}, Created: time.Now().Unix()}
+		msg := message{ID: id, Body: text, Mine: true, User: user{Username: "me", Name: "你"}, Created: time.Now().Unix()}
 		var img image.Image
 		if file != nil {
 			img, _, e = image.Decode(bytes.NewReader(file))
@@ -353,8 +382,10 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		m.s = v.s
 		m.groups = v.groups
 		m.g = v.groups[0].ID
+		m.openPositions()
 		return m, tea.Batch(m.refresh(0), later(time.Second))
 	case tick:
+		m.remember()
 		if m.s != nil && m.s.ctx.Err() != nil {
 			m.status = "独立窗口已关闭，请退出后重新登录"
 			return m, nil
@@ -392,6 +423,19 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		r := m.room()
 		r.merge(v.h.Items)
+		if !v.older {
+			r.ahead = v.h.MoreAfter
+			if r.selected != 0 && (len(r.messages) == 0 || r.messages[r.current()].ID != r.selected) {
+				r.selected = 0
+				m.scroll = 0
+				for _, msg := range r.messages {
+					if msg.ID > 0 {
+						r.selected = msg.ID
+						break
+					}
+				}
+			}
+		}
 		if v.older {
 			if len(v.h.Items) == 0 {
 				m.status = "已经到最早一条了"
@@ -432,7 +476,13 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		if v.img != nil {
 			m.cache[v.m.Media[0].U] = &picture{img: v.img, info: v.info}
 		}
-		m.room().merge([]message{v.m})
+		if !m.room().ahead {
+			m.room().merge([]message{v.m})
+		}
+		if v.repeated {
+			m.status = "已 +1"
+			return m, m.latest()
+		}
 		m.room().selected = 0
 		m.room().reply = 0
 		m.room().file = nil
@@ -441,7 +491,20 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		m.index = 0
 		m.input.Reset()
 		m.status = ""
-		return m, m.images()
+		return m, m.latest()
+	case roster:
+		r := m.rooms[v.group]
+		if r != nil {
+			r.fetching = false
+			if v.err == nil {
+				r.members = v.members
+				r.fetched = time.Now()
+			} else if v.group == m.g {
+				m.status = "成员列表加载失败，可手动输入 @用户名"
+			}
+		}
+	case tea.MouseMsg:
+		return m, m.mouse(v)
 	case tea.KeyMsg:
 		return m, m.key(v)
 	default:
@@ -526,6 +589,14 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 	}
 	m.status = ""
 	r := m.room()
+	if m.contextID != 0 {
+		return m.contextKey(key)
+	}
+	if m.mention {
+		if handled := m.mentionKey(key); handled {
+			return nil
+		}
+	}
 	if m.menu {
 		start, count := m.menuPage()
 		if len(key) == 1 && key[0] >= '1' && key[0] <= '9' {
@@ -596,6 +667,8 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 	}
 	if !m.typing && !k.Paste {
 		switch key {
+		case "1", "+":
+			return m.repeat(i)
 		case "h", "?":
 			m.help = true
 			return nil
@@ -661,10 +734,8 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		r.reply = 0
-		r.selected = 0
 		m.index = 0
-		m.scroll = 0
-		return m.images()
+		return m.latest()
 	case "up", "down":
 		if i < 0 {
 			return nil
@@ -678,6 +749,9 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		} else {
 			i++
 		}
+		if i >= len(r.messages) && r.ahead {
+			return m.refresh(0)
+		}
 		if i >= len(r.messages) {
 			r.selected = 0
 		} else {
@@ -686,12 +760,12 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		m.index = 0
 		m.scroll = 0
 		return m.images()
-	case "pgup":
-		m.scroll = min(m.scroll+max(1, m.h-9), max(0, len(r.messages)*2000))
-		return nil
-	case "pgdown":
-		m.scroll = max(0, m.scroll-max(1, m.h-9))
-		return nil
+	case "pgup", "pgdown":
+		delta := max(1, m.h-9)
+		if key == "pgdown" {
+			delta = -delta
+		}
+		return m.moveRows(delta)
 	case "ctrl+r":
 		if i >= 0 && !r.messages[i].Deleted {
 			r.reply = r.messages[i].ID
@@ -735,6 +809,15 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(k)
+	if key == "@" && !k.Paste {
+		m.mention = true
+		m.pick = 0
+		return tea.Batch(cmd, m.fetchMembers())
+	}
+	if m.mention {
+		m.pick = 0
+		_, _, m.mention = m.query()
+	}
 	return cmd
 }
 func run() error {
@@ -767,8 +850,9 @@ func run() error {
 	defer cancel()
 	m := newModel(ctx, site, mode)
 	m.cell = detectCell()
-	_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithOutput(terminalOutput{os.Stdout}), tea.WithFilter(validWindow)).Run()
+	_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(terminalOutput{os.Stdout}), tea.WithFilter(validWindow)).Run()
 	if m.s != nil {
+		m.remember()
 		m.s.close()
 	}
 	if errors.Is(err, context.Canceled) {

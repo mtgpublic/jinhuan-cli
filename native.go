@@ -71,6 +71,10 @@ func passwordLogin(parent context.Context, site, name, password string) connecte
 		}
 		return connected{err: e}
 	}
+	var me struct{ User user }
+	if s.call("GET", "/api/me", nil, &me) == nil {
+		s.account = me.User.Username
+	}
 	return connected{s, list.Groups, nil}
 }
 

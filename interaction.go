@@ -1,0 +1,291 @@
+package main
+
+import (
+	"fmt"
+	tea "github.com/charmbracelet/bubbletea"
+	"strings"
+	"time"
+	"unicode"
+)
+
+type interaction struct {
+	hits             []int
+	dragging         bool
+	dragY, contextID int
+	mention          bool
+	pick, menuY      int
+	visible          []user
+}
+
+func (m *model) repeat(i int) tea.Cmd {
+	r := m.room()
+	if i < 0 || i >= len(r.messages) || r.messages[i].Deleted || strings.TrimSpace(r.messages[i].Body) == "" {
+		m.status = "只能 +1 文字消息"
+		return nil
+	}
+	body := r.messages[i].Body
+	s, g, id := m.s, m.g, r.messages[len(r.messages)-1].ID+1
+	m.sending = true
+	m.status = "正在 +1…"
+	// Never interpret another user's text as a local command or attach the current draft.
+	return func() tea.Msg {
+		msg := message{ID: id, Body: body, Mine: true, User: user{Name: "你", Username: "me"}, Created: time.Now().Unix()}
+		var err error
+		if s != nil {
+			msg, err = s.post(g, body, 0, nil)
+		}
+		return posted{m: msg, err: err, repeated: true}
+	}
+}
+
+func (m *model) contextKey(key string) tea.Cmd {
+	r := m.room()
+	id := m.contextID
+	m.contextID = 0
+	for i, msg := range r.messages {
+		if msg.ID != id || msg.Deleted {
+			continue
+		}
+		switch key {
+		case "r", "enter":
+			r.reply = id
+			m.typing = true
+		case "@", "a":
+			m.insertUser(msg.User, m.input.Position())
+		case "1", "+":
+			return m.repeat(i)
+		}
+		break
+	}
+	return nil
+}
+
+func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
+	if v.Action == tea.MouseActionRelease {
+		m.dragging = false
+		return nil
+	}
+	if m.menu || m.help || m.zoom || m.sending || m.pasting || m.h < 10 || m.w < 38 || (m.mode != "chat" && m.mode != "demo") {
+		return nil
+	}
+	if v.Action == tea.MouseActionMotion {
+		if !m.dragging || v.Button != tea.MouseButtonLeft {
+			return nil
+		}
+		delta := v.Y - m.dragY
+		m.dragY = v.Y
+		return m.moveRows(delta)
+	}
+	m.dragging = false
+	if m.contextID != 0 {
+		if v.Button == tea.MouseButtonLeft && v.Y == m.menuY && v.X >= 0 && v.X < 36 {
+			return m.contextKey([]string{"r", "a", "1"}[v.X/12])
+		}
+		m.contextID = 0
+		return nil
+	}
+	if m.mention {
+		n := v.Y - m.menuY
+		if v.Button == tea.MouseButtonLeft && n >= 0 && n < len(m.visible) {
+			start, _, ok := m.query()
+			if ok {
+				m.insertUser(m.visible[n], start)
+			}
+		}
+		m.mention = false
+		return nil
+	}
+	y := v.Y - 3
+	if y < 0 || y >= len(m.hits) {
+		return nil
+	}
+	m.status = ""
+	id := m.hits[y]
+	switch v.Button {
+	case tea.MouseButtonWheelUp:
+		return m.moveRows(3)
+	case tea.MouseButtonWheelDown:
+		return m.moveRows(-3)
+	case tea.MouseButtonRight:
+		m.contextID = id
+	case tea.MouseButtonLeft:
+		m.dragging = true
+		m.dragY = v.Y
+	}
+	return nil
+}
+
+// Anchor the bottom row to a message and an offset within it. Incoming
+// messages and prepended history cannot change the anchor's identity.
+func (m *model) moveRows(delta int) tea.Cmd {
+	r := m.room()
+	i := r.current()
+	if i < 0 || delta == 0 {
+		return nil
+	}
+	frames := m.frames
+	defer func() { m.frames = frames }()
+	height := func(i int) int { return len(m.block(r.messages[i], m.w, max(3, len(m.hits)), false)) }
+	off := min(m.scroll, height(i)-1) + delta
+	for off >= height(i) {
+		if i == 0 {
+			off = max(0, height(i)-2-max(3, len(m.hits)))
+			if m.s != nil {
+				r.selected = r.messages[0].ID
+				m.scroll = off
+				return m.refresh(r.selected)
+			}
+			break
+		}
+		off -= height(i)
+		i--
+	}
+	for off < 0 {
+		if i+1 >= len(r.messages) {
+			m.scroll = 0
+			if r.ahead {
+				return m.refresh(0)
+			}
+			r.selected = 0
+			return m.images()
+		}
+		i++
+		off += height(i)
+	}
+	if i == 0 {
+		off = min(off, max(0, height(i)-2-max(3, len(m.hits))))
+	}
+	m.scroll = off
+	r.selected = r.messages[i].ID
+	if i == len(r.messages)-1 && off == 0 && !r.ahead {
+		r.selected = 0
+	}
+	return m.images()
+}
+
+type roster struct {
+	group   int
+	members []user
+	err     error
+}
+
+func (m *model) fetchMembers() tea.Cmd {
+	r := m.room()
+	if m.s == nil || r.fetching || time.Since(r.fetched) < time.Minute {
+		return nil
+	}
+	r.fetching = true
+	s, g := m.s, m.g
+	return func() tea.Msg {
+		var data struct{ Members []user }
+		err := s.call("GET", fmt.Sprintf("/api/chat/groups/%d/members?view=mention", g), nil, &data)
+		return roster{g, data.Members, err}
+	}
+}
+func (m *model) query() (int, string, bool) {
+	text := []rune(m.input.Value())[:m.input.Position()]
+	for i := len(text) - 1; i >= 0; i-- {
+		if unicode.IsSpace(text[i]) {
+			break
+		}
+		if text[i] == '@' {
+			return i, strings.ToLower(string(text[i+1:])), true
+		}
+	}
+	return 0, "", false
+}
+func (m *model) matches() []user {
+	_, q, ok := m.query()
+	if !ok {
+		return nil
+	}
+	r := m.room()
+	var out []user
+	seen := map[string]bool{}
+	add := func(u user) {
+		if u.Username != "" && !seen[u.Username] && strings.Contains(strings.ToLower(u.Username+" "+u.Name), q) {
+			seen[u.Username] = true
+			out = append(out, u)
+		}
+	}
+	for i := len(r.messages) - 1; i >= 0; i-- {
+		if !r.messages[i].Mine {
+			add(r.messages[i].User)
+		}
+	}
+	for _, u := range r.members {
+		add(u)
+	}
+	return out
+}
+func (m *model) insertUser(u user, start int) {
+	m.mention = false
+	if u.Username == "" {
+		m.status = "该发送者没有可用的用户名"
+		return
+	}
+	text := []rune(m.input.Value())
+	head := string(text[:start])
+	if start > 0 && !unicode.IsSpace(text[start-1]) {
+		head += " "
+	}
+	head += "@" + simple(u.Username) + " "
+	m.input.SetValue(head + string(text[m.input.Position():]))
+	m.input.SetCursor(len([]rune(head)))
+	m.typing = true
+}
+func (m *model) mentionKey(key string) bool {
+	list := m.matches()
+	switch key {
+	case "esc":
+		m.mention = false
+		return true
+	case "up":
+		m.pick = max(0, m.pick-1)
+		return true
+	case "down":
+		m.pick = max(0, min(len(list)-1, m.pick+1))
+		return true
+	case "enter", "tab":
+		if len(list) > 0 {
+			start, _, _ := m.query()
+			m.insertUser(list[min(m.pick, len(list)-1)], start)
+			return true
+		}
+		m.mention = false
+		return key == "tab"
+	case "ctrl+v", "ctrl+u", "ctrl+r", "ctrl+g":
+		m.mention = false
+	}
+	return false
+}
+
+func (m *model) overlay(lines []string, bottom int) {
+	m.visible = nil
+	if m.contextID != 0 {
+		m.menuY = bottom - 1
+		lines[m.menuY-1] = muted(fmt.Sprintf("  消息 #%d   Esc 取消", m.contextID))
+		lines[m.menuY] = active(fit(" r 回复", 12)) + sky(fit(" a @发送者", 12)) + gold(fit(" 1 +1复读", 12))
+	} else if m.mention {
+		list := m.matches()
+		n := min(5, bottom-3, len(list))
+		if n == 0 {
+			lines[bottom-1] = muted("  无匹配成员 · Esc 关闭")
+			if m.room().fetching {
+				lines[bottom-1] = muted("  正在读取群成员…")
+			}
+			return
+		}
+		m.pick = min(m.pick, len(list)-1)
+		start := max(0, m.pick-n+1)
+		m.visible = list[start : start+n]
+		m.menuY = bottom - n
+		for i, u := range m.visible {
+			label := fit("  "+simple(u.label()+"  @"+u.Username), min(55, m.w-2))
+			lines[m.menuY+i] = sky(label)
+			if start+i == m.pick {
+				lines[m.menuY+i] = active("> " + label[2:])
+			}
+		}
+	}
+}

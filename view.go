@@ -165,6 +165,7 @@ func (m *model) block(msg message, w, h int, selected bool) []string {
 	return append(lines, "", "")
 }
 func (m *model) feed(w, h int) []string {
+	m.hits = make([]int, h)
 	r := m.room()
 	if len(r.messages) == 0 {
 		label := "还没有消息"
@@ -174,23 +175,40 @@ func (m *model) feed(w, h int) []string {
 		return []string{"", muted("  " + label)}
 	}
 	var lines []string
-	for i := r.current(); i >= 0 && len(lines) < h+m.scroll; i-- {
-		b := m.block(r.messages[i], w, h, i == r.current())
-		if len(lines) == 0 {
-			// Only separate consecutive messages. Keep the sender visible for long text.
-			b = b[:len(b)-2]
-			if len(b) > h {
-				end := max(h, len(b)-m.scroll)
-				return append([]string{b[0], ""}, b[end-h+2:end]...)
+	end := h
+	trim := 0
+	current := r.current()
+	for i := current; i >= 0 && end > 0; i-- {
+		msg := r.messages[i]
+		block := m.block(msg, w, h, i == current || msg.ID == m.contextID)
+		if i == current {
+			// Include the separator while moving between adjacent messages.
+			endRow := len(block) - 2 - min(m.scroll, len(block)-1)
+			if endRow <= 0 {
+				trim = -endRow
+				continue
+			}
+			block = block[:endRow]
+		} else if trim > 0 {
+			block = block[:len(block)-trim]
+			trim = 0
+		}
+		if len(block) > end {
+			if end >= 3 {
+				block = append(block[:1], block[len(block)-end+1:]...)
+			} else {
+				block = block[len(block)-end:]
 			}
 		}
-		if m.scroll == 0 && len(lines)+len(b) > h {
-			break
+		for j := end - len(block); j < end; j++ {
+			if block[j-end+len(block)] != "" {
+				m.hits[j] = msg.ID
+			}
 		}
-		lines = append(b, lines...)
+		end -= len(block)
+		lines = append(block, lines...)
 	}
-	end := max(min(h, len(lines)), len(lines)-m.scroll)
-	return lines[max(0, end-h):end]
+	return append(make([]string, end), lines...)
 }
 func (m *model) View() string {
 	m.frames = nil
@@ -211,6 +229,8 @@ func (m *model) View() string {
 			"  j / k     选择下一条 / 上一条消息",
 			"  b / n     向上 / 向下翻阅长消息",
 			"  r         回复选中消息",
+			"  1 / +     直接复读正文，@ 搜索成员",
+			"  鼠标      滚轮、左键拖动、右键菜单",
 			"  y         粘贴图片，也可用 Ctrl+V",
 			"  u         输入本地图片路径",
 			"  v         预览图片，j/k 切图，o 打开原图",
@@ -249,12 +269,13 @@ func (m *model) View() string {
 	for len(lines) < h-4-len(preview) {
 		lines = append(lines, "")
 	}
+	m.overlay(lines, len(lines))
 	lines = append(lines, rule("发送消息"))
 	for _, s := range preview {
 		lines = append(lines, "   "+s)
 	}
 	m.paint(lines)
-	hint := " i 输入   g 群聊   j/k 选消息   v 看图   t 大小   y 贴图   u 发图   r 回复   h 帮助   q 退出"
+	hint := " i 输入   g 群聊   j/k 选消息   v 看图   1 复读   @ 提及   y 贴图   r 回复   h 帮助   q 退出"
 	if w < 92 {
 		hint = " i 输入   g 群聊   v 看图   y 贴图   h 帮助   q 退出"
 	}
@@ -279,6 +300,12 @@ func (m *model) View() string {
 	}
 	if m.status != "" {
 		action = gold(" " + simple(m.status))
+	}
+	if m.mention {
+		hint = " ↑↓ 选择成员   Enter 或 Tab 插入   Esc 取消"
+	}
+	if m.contextID != 0 {
+		hint = " 点击菜单或按 r / a / 1   Esc 取消"
 	}
 	return screen(append(lines, action, draft, muted(hint)), w, h)
 }
