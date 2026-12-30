@@ -261,7 +261,7 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 			if rx.Mine {
 				mark = "✓ "
 			}
-			chip(fmt.Sprintf("[%s%s %d]", mark, rx.Emoji, rx.Count), "rx:"+rx.Emoji)
+			chip(fmt.Sprintf("[%s%s %d]", mark, m.reactionLabel(rx.Emoji), rx.Count), "rx:"+rx.Emoji)
 		}
 		chip("[谁回应了]", "responders")
 		lines = append(lines, row)

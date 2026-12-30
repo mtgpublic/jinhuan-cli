@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	tea "github.com/charmbracelet/bubbletea"
 	"image"
@@ -118,42 +120,22 @@ func testBuiltInPack(t *testing.T, m *model) {
 	t.Helper()
 	m.w, m.h = 80, 32
 	m.cell = cellSize{12, 24}
+	packButton(t, m, "g")
+	choose(t, m, "表情包 · 牌局手牌")
+	verifyPackPages(t, m, 240)
+	packPick(t, m, "paijuka:jueying_s5", tea.MouseButtonRight)
+	if m.page.image == nil {
+		t.Fatal("missing card preview")
+	}
+	choose(t, m, "插入输入框")
+	if m.input.Value() != "[paijuka:jueying_s5]" || m.sending {
+		t.Fatal("unexpected card draft")
+	}
+	m.input.Reset()
+	m.typing = false
+	runCmd(t, m, m.emojiMenu(message{}))
 	packButton(t, m, "tab:表情包 · 牌局小人")
-	g := m.page.pack
-	if len(g.keys) < 161 {
-		t.Fatal(len(g.keys))
-	}
-	frame := m.View()
-	if !strings.Contains(frame, "\x1bP0;1q") || strings.Contains(frame, "[paiju:") || strings.Contains(frame, "加载失败") {
-		t.Fatal("missing rendered pack")
-	}
-	if path := os.Getenv("JH_PACK_CAPTURE"); path != "" {
-		if err := os.WriteFile(path, []byte(frame), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	count := 0
-	for {
-		for _, r := range g.visible() {
-			for _, k := range g.keys[r.first:r.end] {
-				im := m.packImage(k)
-				if im == nil || im.Bounds().Size() != image.Pt(200, 200) {
-					t.Fatal(k, "missing image")
-				}
-				count++
-			}
-		}
-		if g.page == len(g.pages)-1 {
-			break
-		}
-		_, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, X: 4, Y: 5})
-		runCmd(t, m, cmd)
-	}
-	if count != len(g.keys) {
-		t.Fatal("skipped stickers")
-	}
-	t.Log("verified built-in thumbnails", count, "pages", len(g.pages))
-	runCmd(t, m, m.packKey("home"))
+	verifyPackPages(t, m, 200)
 	packPick(t, m, "paiju:kick", tea.MouseButtonRight)
 	if m.page.image == nil {
 		t.Fatal("no preview")
@@ -172,4 +154,114 @@ func testBuiltInPack(t *testing.T, m *model) {
 	m.input.Reset()
 	m.typing = false
 	runCmd(t, m, m.emojiMenu(message{}))
+}
+
+func verifyPackPages(t *testing.T, m *model, size int) {
+	t.Helper()
+	g := m.page.pack
+	if len(g.keys) < 161 {
+		t.Fatal(len(g.keys))
+	}
+	frame := m.View()
+	if !strings.Contains(frame, "\x1bP0;1q") || stickerTags.MatchString(frame) || strings.Contains(frame, "加载失败") {
+		t.Fatal("missing rendered pack")
+	}
+	if path := os.Getenv("JH_PACK_CAPTURE"); path != "" && size == 200 {
+		if err := os.WriteFile(path, []byte(frame), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := 0
+	for {
+		for _, r := range g.visible() {
+			for _, k := range g.keys[r.first:r.end] {
+				im := m.packImage(k)
+				if im == nil || im.Bounds().Size() != image.Pt(size, size) {
+					t.Fatal(k, "missing image")
+				}
+				count++
+			}
+		}
+		if g.page == len(g.pages)-1 {
+			break
+		}
+		_, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, X: 4, Y: 5})
+		runCmd(t, m, cmd)
+	}
+	if count != len(g.keys) {
+		t.Fatal("skipped stickers")
+	}
+	t.Log("verified built-in thumbnails", m.page.title, count, "pages", len(g.pages))
+	runCmd(t, m, m.packKey("home"))
+}
+
+// Synthetic two-frame samples, with transparent margins and a cropped first frame.
+func TestOtherEmojiPacks(t *testing.T) {
+	decode := func(s string) []byte {
+		b, e := base64.StdEncoding.DecodeString(s)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return b
+	}
+	lossless := decode("UklGRoYAAABXRUJQVlA4WAoAAAASAAAACwAACQAAQU5JTQYAAAAAAAAAAABBTk1GKgAAAAIAAAEAAAcAAAcAAGQAAAJWUDhMEQAAAC8HwAEQB9CQevemtIGI6H8AAEFOTUYoAAAAAAAAAAAACwAACQAAZAAAAFZQOEwPAAAALwtAAgAHUMCI/gciov8BAA==")
+	lossy := decode("UklGRtQAAABXRUJQVlA4WAoAAAASAAAACwAACQAAQU5JTQYAAAAAAAAAAABBTk1GWAAAAAIAAAEAAAcAAAcAAGQAAAJBTFBICgAAAAEHUNqICERE/wNWUDggLgAAADABAJ0BKggACAABQCYloAADcAD+7/3D/8b++ryqQf//79pf/4E7//gTv+hgAABBTk1GSAAAAAAAAAAAAAsAAAkAAGQAAABWUDggMAAAADQBAJ0BKgwACgAAACYloAADcAD+82mX//mwP/IP/kH3+///TSP/6aR//TSPlNAAAA==")
+	gif := decode("R0lGODlhDAAKAIEAAN4hNwAAAAAAAAAAACH5BAEKAAEALAAAAAAMAAoAAAgjAAMIHEiwoMGDABIqTEhw4cKGDhkOjChRIEUAECNmdLhxYUAAIfkEAQoAAQAsAAAAAAwACgCBAIAAAAAAAAAAAAAACBQAAQgcSLCgwYMIEypcyLChw4cBAQA7")
+	for _, b := range [][]byte{lossless, lossy} {
+		a, err := preparePaste(b)
+		if err != nil || !bytes.Equal(b, a.data) || a.width != 12 || a.height != 10 {
+			t.Fatal("animated WebP", err)
+		}
+		_, _, _, alpha := a.thumb.img.At(5, 4).RGBA()
+		_, _, _, margin := a.thumb.img.At(0, 0).RGBA()
+		if alpha == 0 || margin != 0 {
+			t.Fatal("missing first frame or offset", alpha, margin)
+		}
+		for i := 0; i < len(b); i++ {
+			if _, _, err := decodePreview(b[:i]); err == nil {
+				t.Fatal("accepted truncated WebP", i)
+			}
+		}
+	}
+	assets := map[string][]byte{
+		"/stickers/heartgif/thumbs/heartgif_001.webp": dusk,
+		"/stickers/touhou/touhou_001.webp":            lossless,
+		"/stickers/muscle/sample.webp":                lossy,
+		"/stickers/qq/1.gif":                          gif,
+	}
+	keys := []string{"heartgif:heartgif_001", "touhou:touhou_001", "muscle:sample", "qq:1"}
+	for _, pack := range strings.Fields("bb bm tieba weibo alu ld nga") {
+		assets["/stickers/"+pack+"/sample.png"] = dusk
+		keys = append(keys, pack+":sample")
+	}
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if data, ok := assets[r.URL.Path]; ok {
+			w.Write(data)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer site.Close()
+	m := newModel(context.Background(), site.URL, "chat")
+	m.s = &session{ctx: m.ctx, origin: site.URL, native: &nativeClient{client: site.Client()}}
+	m.emojis = &emojiCatalog{}
+	m.w, m.h = 80, 32
+	m.cell = cellSize{12, 24}
+	runCmd(t, m, m.showPack(message{}, "测试", keys))
+	for _, key := range keys {
+		if m.packImage(key) == nil {
+			t.Fatal(key)
+		}
+		packPick(t, m, key, tea.MouseButtonRight)
+		if m.page.image == nil {
+			t.Fatal("missing preview", key)
+		}
+		runCmd(t, m, m.backPanel())
+	}
+	t.Log("previewed using local fixtures", keys)
+	m.emojis = nil
+	lines, links := m.block(message{ID: 7, Reactions: []reaction{{Emoji: "paiju:kick", Count: 2}}}, 80, 32, false)
+	if !strings.Contains(strings.Join(lines, ""), "踢 2") || len(links[2]) < 1 || links[2][0].action != "rx:paiju:kick" {
+		t.Fatal(lines, links)
+	}
 }

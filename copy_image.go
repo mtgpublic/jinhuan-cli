@@ -41,7 +41,7 @@ func (m *model) copyImage(msg message, index int, original bool) tea.Cmd {
 			if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 50000000/cfg.Height {
 				return errors.New("图片无法解码或尺寸过大")
 			}
-			im, _, err = image.Decode(bytes.NewReader(b))
+			im, _, err = decodePreview(b)
 			if err != nil {
 				return err
 			}

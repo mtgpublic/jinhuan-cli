@@ -273,6 +273,15 @@ func (s *session) platformPicture(k, ext string) picture {
 		return p
 	}
 	pack, name, _ := strings.Cut(k, ":")
+	base := "/stickers/" + pack + "/"
+	if pack == "heartgif" || pack == "touhou" {
+		var b []byte
+		if s.call("raw", base+"thumbs/"+name+".webp", nil, &b) == nil {
+			if a, err := preparePaste(b); err == nil {
+				return picture{url: k, img: a.thumb.img}
+			}
+		}
+	}
 	tried := map[string]bool{}
 	for _, suffix := range []string{ext, "png", "gif", "webp"} {
 		if tried[suffix] || !slices.Contains([]string{"png", "gif", "webp"}, suffix) {
@@ -280,7 +289,7 @@ func (s *session) platformPicture(k, ext string) picture {
 		}
 		tried[suffix] = true
 		var b []byte
-		if s.call("raw", "/stickers/"+pack+"/"+name+"."+suffix, nil, &b) == nil {
+		if s.call("raw", base+name+"."+suffix, nil, &b) == nil {
 			if f, e := preparePaste(b); e == nil {
 				p.img = f.thumb.img
 				p.err = nil

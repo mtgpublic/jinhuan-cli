@@ -115,7 +115,7 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 					return m.images()
 				}
 				if pic := m.cache[k]; pic != nil && pic.img != nil {
-					p := m.show(emojiText(k))
+					p := m.show(m.reactionLabel(k))
 					p.image = pic
 					p.reveal = true
 					p.add("插入输入框", func() tea.Cmd { m.usedEmoji(k); return m.insert(emojiText(k)) })

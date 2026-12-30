@@ -122,7 +122,7 @@ func loadPicture(s *session, u string) tea.Cmd {
 			if e != nil || int64(cfg.Width)*int64(cfg.Height) > 50000000 {
 				p.err = errors.New("图片无法解码或过大，请按 O 查看原图")
 			} else {
-				p.img, _, p.err = image.Decode(bytes.NewReader(b))
+				p.img, _, p.err = decodePreview(b)
 				if p.err == nil && p.info == "" {
 					p.info = imageInfo(p.img, format, len(b))
 				}

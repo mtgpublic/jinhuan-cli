@@ -201,7 +201,7 @@ func (m *model) related(msg message, kind string) tea.Cmd {
 			if kind == "replies" {
 				p.add(name+"  "+x.Text, func() tea.Cmd { return m.jump(x.ID) })
 			} else {
-				p.add(x.Emoji+"  "+name, nil)
+				p.add(m.reactionLabel(x.Emoji)+"  "+name, nil)
 			}
 		}
 		return nil

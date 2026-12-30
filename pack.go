@@ -186,15 +186,25 @@ func (m *model) packLoaded(v packReady) tea.Cmd {
 	return nil
 }
 
+func (m *model) reactionLabel(k string) string {
+	if platformKey.MatchString(k) {
+		return m.packLabel(k)
+	}
+	return k
+}
 func (m *model) packLabel(k string) string {
-	if name := m.emojis.Names[k]; name != "" {
-		return name
+	if m.emojis != nil {
+		if name := m.emojis.Names[k]; name != "" {
+			return name
+		}
 	}
 	if name := packName(k); name != "" {
 		return name
 	}
-	if f := strings.Fields(m.emojis.Words[k]); len(f) > 0 {
-		return f[0]
+	if m.emojis != nil {
+		if f := strings.Fields(m.emojis.Words[k]); len(f) > 0 {
+			return f[0]
+		}
 	}
 	if _, name, ok := strings.Cut(k, ":"); ok {
 		return strings.ReplaceAll(name, "_", " ")

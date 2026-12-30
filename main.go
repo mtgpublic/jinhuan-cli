@@ -1,11 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"image"
 	"os"
 	"sort"
 	"strings"
@@ -18,7 +16,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.12.0"
+const version = "0.12.1"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -127,7 +125,7 @@ func (m *model) demo() {
 	}}
 	for i, data := range [][]byte{dusk, moon, morning} {
 		u := m.rooms[1].messages[2].Media[i].U
-		img, _, _ := image.Decode(bytes.NewReader(data))
+		img, _, _ := decodePreview(data)
 		m.cache[u] = &picture{img: img, url: u, info: imageInfo(img, "png", len(data))}
 	}
 }
@@ -437,7 +435,7 @@ func (m *model) submit() tea.Cmd {
 			if a.poster != nil {
 				return posted{err: errors.New("发送视频请先登录")}
 			}
-			img, format, err := image.Decode(bytes.NewReader(a.data))
+			img, format, err := decodePreview(a.data)
 			if err != nil {
 				return posted{err: err}
 			}

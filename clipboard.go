@@ -48,7 +48,7 @@ func preparePaste(data []byte) (*attachment, error) {
 	if !strings.Contains(" png jpeg gif webp ", " "+format+" ") {
 		return nil, errors.New("仅支持 PNG、JPEG、GIF 和 WebP")
 	}
-	im, _, err := image.Decode(bytes.NewReader(data))
+	im, _, err := decodePreview(data)
 	if err != nil {
 		return nil, err
 	}
