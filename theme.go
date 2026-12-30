@@ -62,20 +62,15 @@ func (m *model) applyTheme() {
 }
 
 func (m *model) authorLabel(name, handle string, mine, warm bool) string {
+	blue, gold, self := authorBlue, authorGold, authorSelf
 	if m.book.ClassicColors {
-		style := sky
-		if mine {
-			style = mint
-		} else if warm {
-			style = classicGold
-		}
-		return style(name + handle)
+		blue, gold, self = sky, classicGold, mint
 	}
-	style := authorBlue
+	style := blue
 	if mine {
-		style = authorSelf
+		style = self
 	} else if warm {
-		style = authorGold
+		style = gold
 	}
 	if handle == "" {
 		return style(name)
@@ -104,7 +99,7 @@ func (m *model) themeMenu() tea.Cmd {
 		add(side.label, m.book.OwnLeft == side.left, func() { m.book.OwnLeft = side.left })
 	}
 	add("柔和配色 · 灰色账号", !m.book.ClassicColors, func() { m.book.ClassicColors = false })
-	add("经典亮色 · 蓝金加粗", m.book.ClassicColors, func() { m.book.ClassicColors = true })
+	add("经典亮色 · 仅昵称提亮", m.book.ClassicColors, func() { m.book.ClassicColors = true })
 	for _, option := range []struct{ key, label string }{{"", "跟随终端"}, {"dark", "深色背景"}, {"light", "浅色背景"}} {
 		add(option.label, m.book.Theme == option.key, func() { m.book.Theme = option.key; m.applyTheme() })
 	}

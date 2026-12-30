@@ -215,3 +215,30 @@ func TestOwnLeftAndClassicColors(t *testing.T) {
 		t.Fatal("palette changed background")
 	}
 }
+
+func TestPaletteKeepsHandleMuted(t *testing.T) {
+	m := &model{}
+	for _, classic := range []bool{true, false} {
+		m.book.ClassicColors = classic
+		for _, tc := range []struct {
+			mine, warm     bool
+			normal, bright func(...string) string
+		}{
+			{true, false, authorSelf, mint}, {false, true, authorGold, classicGold}, {false, false, authorBlue, sky},
+		} {
+			style := tc.normal
+			if classic {
+				style = tc.bright
+			}
+			for _, handle := range []string{" @account", ""} {
+				want := style("昵称")
+				if handle != "" {
+					want += authorID(handle)
+				}
+				if got := m.authorLabel("昵称", handle, tc.mine, tc.warm); got != want {
+					t.Fatalf("got %q, want %q", got, want)
+				}
+			}
+		}
+	}
+}

@@ -13,10 +13,9 @@ import (
 // Ship the notes with the binary so manual replacements and offline starts
 // show the changes for the running version, even if another release exists.
 var releaseNotes = []string{
-	"输入 /theme 设置配色与消息位置",
-	"自己的消息可以靠左或靠右",
-	"经典亮色回归，昵称和账号加粗",
-	"默认保留柔和配色和自己靠右",
+	"经典亮色只提亮昵称",
+	"两种配色的 @账号都保持灰色",
+	"输入 /theme 切换配色和消息位置",
 }
 
 // Only this release includes the retrospective. Future versions use releaseNotes alone.
