@@ -78,7 +78,7 @@ func (m *model) contextKey(key string) tea.Cmd {
 		case "e", "m":
 			return m.messageMenu(msg, m.contextPic)
 		case "r", "enter":
-			r.reply = id
+			r.beginReply(msg)
 			m.typing = true
 		case "@", "a":
 			m.insertUser(msg.User, m.input.Position())
@@ -241,6 +241,11 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 						}
 					}
 				}
+			case "cancelReply":
+				m.room().clearReply()
+				return nil
+			case "showReply":
+				return m.showReply(m.room().draftRef())
 			case "jump":
 				return m.jump(clicked.id)
 			case "replies":
@@ -332,7 +337,7 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		if v.Y == 0 {
 			return m.key(tea.KeyMsg{Type: tea.KeyTab})
 		}
-		if hit := m.hit(v.X, v.Y); hit.action == "emojiPicker" || hit.action == "savedEmoji" || hit.action == "stickerList" || hit.action == "latest" || hit.action == "more" || hit.action == "send" || hit.action == "draftReveal" || hit.action == "draftMenu" {
+		if hit := m.hit(v.X, v.Y); hit.action == "showReply" || hit.action == "cancelReply" || hit.action == "emojiPicker" || hit.action == "savedEmoji" || hit.action == "stickerList" || hit.action == "latest" || hit.action == "more" || hit.action == "send" || hit.action == "draftReveal" || hit.action == "draftMenu" {
 			m.down = hit
 			m.origin = image.Pt(v.X, v.Y)
 			return nil

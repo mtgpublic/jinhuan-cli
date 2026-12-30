@@ -58,6 +58,9 @@ func TestMessageFocus(t *testing.T) {
 	if m.room().reply != 119447 {
 		t.Fatal("keyboard reply targeted another message")
 	}
+	m.View()
+	// The reply preview reserves two rows. Incoming traffic must not move the new layout.
+	original = findButton(t, m, "r", 119447, 0)
 	m.Update(update{read: true, h: history{Items: []message{{ID: 119450, Body: "新消息"}}}})
 	m.View()
 	if !m.readingHistory() || findButton(t, m, "r", 119447, 0).Y != original.Y {

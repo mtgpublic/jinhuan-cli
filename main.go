@@ -17,10 +17,11 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.16.0"
+const version = "0.16.1"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
+	replyDraft      replyRef
 	receipt         int
 	seen            map[int]bool
 	ahead           bool
@@ -158,6 +159,9 @@ func (r *room) merge(list []message) {
 	}
 	for _, msg := range list {
 		if i, found := byID[msg.ID]; found {
+			if msg.ID == r.reply {
+				r.replyDraft = reference(msg)
+			}
 			r.messages[i] = msg
 		} else {
 			byID[msg.ID] = len(r.messages)
@@ -407,6 +411,7 @@ func (m *model) submit() tea.Cmd {
 	m.status = "发送中…"
 	s, g, r, bot := m.s, m.g, m.room(), m.bot
 	reply := r.reply
+	ref := r.draftRef()
 	id := 119450
 	if len(r.messages) > 0 {
 		id = max(id, r.messages[len(r.messages)-1].ID+1)
@@ -436,6 +441,9 @@ func (m *model) submit() tea.Cmd {
 			return posted{m: msg, err: e}
 		}
 		msg := message{ID: id, Body: text, Mine: true, CanEdit: true, CanDelete: true, User: user{Username: "me", Name: "你"}, Created: time.Now().Unix()}
+		if reply != 0 {
+			msg.Reply = &ref
+		}
 		result := posted{m: msg, demoPics: map[string]*picture{}}
 		if draftFile == nil && file != nil {
 			draftFile, e = preparePaste(file)
@@ -693,7 +701,7 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = "已 +1"
 			return m, m.images()
 		}
-		m.room().reply = 0
+		m.room().clearReply()
 		m.room().file = nil
 		m.typing = false
 		m.index = 0
@@ -1096,7 +1104,7 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		if r.reply != 0 {
-			r.reply = 0
+			r.clearReply()
 			return nil
 		}
 		m.index = 0
@@ -1135,7 +1143,7 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		return m.moveRows(delta)
 	case "ctrl+r":
 		if i >= 0 && !r.messages[i].Deleted {
-			r.reply = r.messages[i].ID
+			r.beginReply(r.messages[i])
 			m.typing = true
 		}
 		return nil

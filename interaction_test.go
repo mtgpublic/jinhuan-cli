@@ -185,6 +185,9 @@ func TestLocalHistoryReply(t *testing.T) {
 	if r.reply != older.ID {
 		t.Fatal("no reply")
 	}
+	if frame := m.View(); !strings.Contains(frame, "取消回复") || !strings.Contains(strings.Split(frame, "取消回复")[1], older.Body) {
+		t.Fatal("missing quote before sending", frame)
+	}
 	m.input.SetValue("爬楼中回复")
 	m.View()
 	send := clickAt(m, findButton(t, m, "send", 0, 0))
@@ -194,6 +197,13 @@ func TestLocalHistoryReply(t *testing.T) {
 	last := r.messages[len(r.messages)-1]
 	if last.Reply == nil || last.Reply.ID != older.ID || last.Body != "爬楼中回复" || r.selected != older.ID || m.scroll != 0 || r.reply != 0 {
 		t.Fatal("reply moved history", last, r.selected, m.scroll)
+	}
+	if last.Reply.Text != older.Body {
+		t.Fatalf("missing server quote: %+v", last.Reply)
+	}
+	lines, _, _ := m.block(last, 80, 32, false)
+	if frame := strings.Join(lines, "\n"); !strings.Contains(frame, older.Body) || !strings.Contains(frame, older.User.label()) {
+		t.Fatal("quote missing in reply", frame)
 	}
 	m.input.SetValue("爬楼中发消息")
 	runCmd(t, m, m.submit())

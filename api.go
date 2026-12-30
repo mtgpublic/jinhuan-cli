@@ -65,11 +65,8 @@ type message struct {
 	Media         []media
 	Created       int64 `json:"created_at"`
 	Mine, Deleted bool
-	Expired       bool `json:"media_expired"`
-	Reply         *struct {
-		ID                   int
-		Name, Username, Text string
-	} `json:"reply_to"`
+	Expired       bool      `json:"media_expired"`
+	Reply         *replyRef `json:"reply_to"`
 }
 
 func (m message) pics() []media {

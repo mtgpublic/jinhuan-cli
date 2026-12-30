@@ -31,7 +31,7 @@ func (m *model) messageMenu(msg message, index int) tea.Cmd {
 			body = "[图片]"
 		}
 		name := strings.NewReplacer("\"", "", "[", "", "]", "").Replace(msg.User.label())
-		m.room().reply = id
+		m.room().beginReply(msg)
 		return m.insert(fmt.Sprintf("[quote=\"%s, msg:%d\"]%.300s[/quote] ", name, id, body))
 	})
 	p.add("表情回应", func() tea.Cmd { return m.emojiMenu(msg) })

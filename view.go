@@ -178,10 +178,20 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 		return append(lines, body+muted("消息已撤回"), "", ""), links, nil
 	}
 	if msg.Reply != nil {
-		if msg.Reply.ID > 0 {
-			links[len(lines)] = []region{{image.Rect(5, 0, w-3, 1), target{msg.Reply.ID, 0, "jump"}}}
+		ref := *msg.Reply
+		if ref.ID > 0 && !ref.Deleted {
+			if src, ok := m.room().replySource(ref.ID); ok {
+				if src.Deleted || ref.Text == "" && !ref.Image && ref.Thumb == "" && ref.File == "" && !ref.Expired {
+					ref = reference(src)
+				}
+			}
 		}
-		lines = append(lines, body+muted(fit("回复  "+simple(msg.Reply.Text), w-8)))
+		for _, row := range []string{sky("│ 回复 " + ref.author()), muted("│ " + fit(ref.snippet(), w-10))} {
+			if ref.ID > 0 {
+				links[len(lines)] = []region{{image.Rect(5, 0, w-3, 1), target{ref.ID, 0, "jump"}}}
+			}
+			lines = append(lines, body+row)
+		}
 	}
 	if msg.hasPacket() {
 		links[len(lines)] = []region{{image.Rect(5, 0, w-3, 1), target{msg.ID, 0, "packet"}}}
@@ -494,6 +504,9 @@ func (m *model) View() string {
 		}
 	}
 	footer := 1 + m.draftHeight() + len(preview)
+	if r.reply != 0 {
+		footer += 2
+	}
 	if h >= 16 {
 		footer++
 	}
@@ -515,21 +528,8 @@ func (m *model) View() string {
 			label = fmt.Sprintf("↓ 下方 %d 条", n)
 		}
 	}
-	if r.reply != 0 {
-		label = "正在回复"
-		for _, msg := range r.messages {
-			if msg.ID == r.reply {
-				label = "回复 " + simple(msg.User.label())
-				break
-			}
-		}
-	}
 	if r.file != nil {
-		if r.reply == 0 {
-			label = ""
-		} else {
-			label += " · "
-		}
+		label = ""
 		if r.file.source != nil {
 			label += fmt.Sprintf("收藏附件 × %d", len(r.file.source.Media))
 		} else {
@@ -553,6 +553,9 @@ func (m *model) View() string {
 	}
 	for _, s := range preview {
 		lines = append(lines, "   "+s)
+	}
+	if r.reply != 0 {
+		lines = append(lines, m.replyBar(len(lines), r.draftRef())...)
 	}
 	lines = append(lines, m.composerBar(len(lines), label, false))
 	lines = append(lines, m.draftRows()...)
