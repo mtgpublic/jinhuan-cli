@@ -2,21 +2,10 @@ package main
 
 import (
 	"fmt"
-	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"image"
 	"strings"
 	"time"
-)
-
-var (
-	mint   = lipgloss.NewStyle().Foreground(lipgloss.Color("#65E6C5")).Bold(true).Render
-	sky    = lipgloss.NewStyle().Foreground(lipgloss.Color("#92BDFF")).Bold(true).Render
-	muted  = lipgloss.NewStyle().Foreground(lipgloss.Color("#8294A8")).Render
-	line   = lipgloss.NewStyle().Foreground(lipgloss.Color("#344659")).Render
-	gold   = lipgloss.NewStyle().Foreground(lipgloss.Color("#FFD098")).Render
-	light  = lipgloss.NewStyle().Foreground(lipgloss.Color("#E3EBF4")).Render
-	active = lipgloss.NewStyle().Background(lipgloss.Color("#17433F")).Foreground(lipgloss.Color("#92F3D9")).Bold(true).Render
 )
 
 func fit(s string, w int) string {
@@ -141,34 +130,45 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 	if name == "" {
 		name = "群消息"
 	}
-	author := sky(name)
 	if msg.Mine {
-		author = mint("你")
-	} else if []rune(name)[0]%2 == 1 {
-		author = gold(name)
+		name = "你"
 	}
-	meta := muted(fmt.Sprintf("#%-6d  %s", msg.ID, time.Unix(msg.Created, 0).Local().Format("15:04:05")))
+	stamp := time.Unix(msg.Created, 0).Local().Format("15:04:05")
+	if w < 58 {
+		stamp = stamp[:5]
+	}
 	prefix := "  "
 	if selected {
-		prefix = mint("> ")
+		prefix = mint("› ")
 	}
-	lines := []string{prefix + meta + "   " + author, ""}
-	left := ansi.StringWidth(prefix+meta) + 3
-	links[0] = []region{{image.Rect(left, 0, left+ansi.StringWidth(author), 1), target{msg.ID, 0, "mention"}}}
-	if !msg.Deleted {
-		for _, button := range []struct{ label, key string }{{"[回复]", "r"}, {"[+1]", "1"}, {"[表情]", "emoji"}, {"[短句]", "boost"}} {
+	left := len(stamp) + 4
+	author := ansi.Truncate(name, min(32, w-left-12), "…")
+	head := prefix + muted(stamp) + "  " + bold(author)
+	links[0] = []region{
+		{image.Rect(0, 0, left, 1), target{msg.ID, 0, "focus"}},
+		{image.Rect(left, 0, left+ansi.StringWidth(author), 1), target{msg.ID, 0, "mention"}},
+	}
+	if w >= 58 && ansi.StringWidth(head)+20 < w {
+		id := fmt.Sprintf("#%d", msg.ID)
+		x := ansi.StringWidth(head) + 2
+		head += "  " + muted(id)
+		links[0] = append(links[0], region{image.Rect(x, 0, x+len(id), 1), target{msg.ID, 0, "focus"}})
+	}
+	if selected && !msg.Deleted && m.page == nil && !m.menu {
+		for _, button := range []struct{ label, key string }{{"回复", "r"}, {"+1", "1"}, {"表情", "emoji"}, {"短句", "boost"}} {
 			if button.key == "1" && strings.TrimSpace(msg.Body) == "" {
 				continue
 			}
-			x := ansi.StringWidth(lines[0]) + 2
+			x := ansi.StringWidth(head) + 2
 			end := x + ansi.StringWidth(button.label)
 			if end >= w-1 {
 				break
 			}
 			links[0] = append(links[0], region{image.Rect(x, 0, end, 1), target{msg.ID, 0, button.key}})
-			lines[0] += "  " + muted(button.label)
+			head += "  " + sky(button.label)
 		}
 	}
+	lines := []string{head, ""}
 	body := bodyIndent
 	if msg.Deleted {
 		return append(lines, body+muted("消息已撤回"), "", ""), links, nil
@@ -183,7 +183,7 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 		links[len(lines)] = []region{{image.Rect(5, 0, w-3, 1), target{msg.ID, 0, "packet"}}}
 		lines = append(lines, body+gold(fit("[查看红包] "+simple(msg.packetTitle()), w-8)))
 	} else if msg.Body != "" {
-		text := func(part string) {
+		text := func(part string, offset int) {
 			if strings.TrimSpace(part) == "" {
 				return
 			}
@@ -192,9 +192,11 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 			}
 			for _, paragraph := range strings.Split(simple(part), "\n") {
 				for i, s := range strings.Split(ansi.Hardwrap(paragraph, w-8, true), "\n") {
-					textRows[len(lines)] = bodyLine{msg.ID, len(lines), s, i > 0}
+					textRows[len(lines)] = bodyLine{id: msg.ID, row: len(lines), offset: offset, text: s, wrapped: i > 0}
+					offset += len(s)
 					lines = append(lines, body+light(s))
 				}
+				offset++
 			}
 		}
 		start := 0
@@ -210,7 +212,7 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 				} else {
 					continue
 				}
-				text(msg.Body[start:match[0]])
+				text(msg.Body[start:match[0]], start)
 				start = match[1]
 				for _, row := range rows {
 					links[len(lines)] = []region{{image.Rect(5, 0, 5+m.lineWidth(row), 1), t}}
@@ -218,7 +220,7 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 				}
 			}
 		}
-		text(msg.Body[start:])
+		text(msg.Body[start:], start)
 	}
 	if msg.System == "chat_poll" || msg.System == "chat_rollcall" {
 		label, kind := "[参与投票]", "polls"
@@ -331,10 +333,22 @@ func (m *model) feed(w, h int) []string {
 	end := h
 	trim := 0
 	current := r.current()
+	focus := m.actionIndex()
 	for i := current; i >= 0 && end > 0; i-- {
 		msg := r.messages[i]
-		block, links, textRows := m.block(msg, w, h, i == current || msg.ID == m.contextID)
+		block, links, textRows := m.block(msg, w, h, i == focus && m.page == nil && !m.menu)
 		if i == current {
+			// Preserve the last visible character across repeated width changes.
+			if anchor := m.resizeAnchor; m.resizePending && anchor.id != 0 && msg.ID == anchor.id && m.page == nil && !m.menu {
+				m.resizePending = false
+				last := anchor.offset + len(anchor.text) - 1
+				for j, row := range textRows {
+					if row.offset <= last && last < row.offset+len(row.text) {
+						m.scroll = len(block) - 3 - j
+						break
+					}
+				}
+			}
 			// Include the separator while moving between adjacent messages.
 			endRow := len(block) - 2 - min(m.scroll, len(block)-1)
 			if endRow <= 0 {
@@ -347,6 +361,11 @@ func (m *model) feed(w, h int) []string {
 			trim = 0
 		}
 		start := max(0, len(block)-end)
+		// A cropped older message needs space for both its sender and
+		// content above the two blank rows separating it from the next.
+		if i < current && start > 0 && end <= 3 && len(lines) > 0 {
+			break
+		}
 		visible := block[start:]
 		if start > 0 && end >= 3 {
 			visible[0] = block[0]
@@ -382,7 +401,7 @@ func (m *model) feedTop() int {
 	if m.compact() {
 		return 1
 	}
-	return 3
+	return 2
 }
 func (m *model) View() string {
 	m.frames = nil
@@ -426,7 +445,7 @@ func (m *model) View() string {
 			"  r         回复选中消息",
 			"  1 / +     直接复读正文，@ 搜索成员",
 			"  鼠标      点击看图、点击昵称 @、右键菜单",
-			"  复制      拖选正文后按 Ctrl+C 或右键，空白处拖动爬楼",
+			"  复制      拖选后 Ctrl+C 或右键，双击选词，三击选行",
 			"  y         粘贴图片，也可用 Ctrl+V",
 			"  u         输入本地图片路径",
 			"  v         预览图片，a/d 切图，o 打开原图",
@@ -450,12 +469,9 @@ func (m *model) View() string {
 		m.followID = 0
 		m.resetScale()
 	}
-	rule := func(title string) string {
-		return line("── ") + muted(title) + line(" "+strings.Repeat("─", max(0, w-ansi.StringWidth(title)-6)))
-	}
 	lines := []string{m.header()}
 	if !m.compact() {
-		lines = append(lines, rule("消息流"), "")
+		lines = append(lines, "")
 	}
 	var preview []string
 	if r.file != nil && r.file.source == nil {
@@ -470,14 +486,11 @@ func (m *model) View() string {
 			}
 		}
 	}
-	// Keep the composer on the last row. Compact windows reclaim both
-	// the feed heading and shortcut bar for messages.
-	hint := ""
-	if !m.compact() && !m.typing {
-		hint = " i 输入   g 群聊   j/k 选消息   v 看图   1 复读   @ 提及   y 贴图   r 回复   h 帮助   q 退出"
-	}
 	footer := 2 + len(preview)
-	if hint != "" {
+	if h >= 16 {
+		footer++
+	}
+	if !m.compact() {
 		footer++
 	}
 	bodyH := h - len(lines) - footer
@@ -486,12 +499,14 @@ func (m *model) View() string {
 		lines = append(lines, "")
 	}
 	m.overlay(lines, len(lines))
-	label := ""
-	if !m.compact() {
-		label = "发送消息"
+	if h >= 16 {
+		lines = append(lines, line(strings.Repeat("─", w-1)))
 	}
-	if !m.typing && r.selected != 0 {
-		label = fmt.Sprintf("已选 #%d", r.selected)
+	label := ""
+	if m.readingHistory() && !r.ahead {
+		if n := len(r.messages) - r.current() - 1; n > 0 {
+			label = fmt.Sprintf("↓ 下方 %d 条", n)
+		}
 	}
 	if r.reply != 0 {
 		label = fmt.Sprintf("回复 #%d", r.reply)
@@ -520,18 +535,18 @@ func (m *model) View() string {
 			}
 		}
 	}
-	lines = append(lines, m.composerBar(len(lines), label, false))
 	if m.masked && r.file != nil && r.file.source == nil && m.draftShown != r.file {
 		m.targets = append(m.targets, region{image.Rect(3, len(lines), 31, len(lines)+1), target{action: "draftReveal"}})
 	}
 	for _, s := range preview {
 		lines = append(lines, "   "+s)
 	}
-	m.paint(lines)
-	if hint != "" {
-		lines = append(lines, muted(hint))
+	lines = append(lines, m.composerBar(len(lines), label, false), m.draftLine())
+	if !m.compact() {
+		lines = append(lines, m.footerHints())
 	}
-	return screen(append(lines, m.draftLine()), w, h)
+	m.paint(lines)
+	return screen(lines, w, h)
 }
 
 func (m *model) header() string {
@@ -542,36 +557,33 @@ func (m *model) header() string {
 			break
 		}
 	}
-	badge := mint("● 同步中")
+	badge := muted("● 同步中")
 	if m.mode == "demo" {
-		badge = gold("● 离线演示")
+		badge = muted("● 离线演示")
 	} else if m.live {
-		badge = mint("● WS实时")
+		badge = sky("● 实时")
 	} else if !m.lastRead.IsZero() {
-		badge = mint("● 轮询")
+		badge = muted("● 轮询")
 	}
 	if m.masked {
 		badge = gold("遮罩")
 	}
-	title := " " + light("尽欢 CLI") + "  " + badge + line("  │  ") + sky("# "+simple(g.Name))
+	title := "  " + bold("尽欢") + "   " + badge + "    " + bold("# "+simple(g.Name))
 	if m.bot {
 		title = sky(" [返回群聊] BOT 空间 · "+simple(g.Name)) + "  " + badge
 	}
 	if g.Members > 0 {
-		title += muted(fmt.Sprintf("  在线 %d/%d", g.Online, g.Members))
+		title += muted(fmt.Sprintf("  %d/%d 在线", g.Online, g.Members))
 	}
 	if g.Notice != "" && m.w > 72 {
 		title += muted("  ·  公告  " + simple(g.Notice))
 	}
-	access := muted("   g 群聊   h 帮助 ")
-	if m.compact() || m.typing || m.zoom {
-		access = ""
-	}
+	access := ""
 	if !m.zoom {
 		type button struct{ label, action string }
 		var buttons []button
-		if m.w < 64 {
-			title = sky("# "+simple(g.Name)) + " " + badge
+		if m.w < 64 && !m.bot {
+			title = " " + bold("# "+simple(g.Name)) + "   " + badge
 		}
 		if m.installed {
 			buttons = append(buttons, button{"已更新", "updateClient"})

@@ -10,6 +10,10 @@ import (
 )
 
 type interaction struct {
+	lastClick        bodyClick
+	resizeAnchor     bodyLine
+	resizePending    bool
+	focusID          int
 	bodyRows         []bodyLine
 	selection        *textSelection
 	hits             []int
@@ -18,6 +22,23 @@ type interaction struct {
 	mention          bool
 	pick, menuY      int
 	visible          []user
+}
+
+// Keep mouse focus separate from the bottom row used for reading history.
+func (m *model) actionIndex() int {
+	r := m.room()
+	id := m.focusID
+	if m.contextID != 0 {
+		id = m.contextID
+	}
+	if id != 0 {
+		for i, msg := range r.messages {
+			if msg.ID == id {
+				return i
+			}
+		}
+	}
+	return r.current()
 }
 
 func (m *model) repeat(i int) tea.Cmd {
@@ -118,6 +139,39 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		}
 		return nil
 	}
+	if v.Action == tea.MouseActionPress && v.Button == tea.MouseButtonLeft {
+		if hit := m.hit(v.X, v.Y); strings.HasPrefix(hit.action, "hint:") {
+			m.down, m.origin = hit, image.Pt(v.X, v.Y)
+			return nil
+		}
+	}
+	if v.Action == tea.MouseActionRelease && strings.HasPrefix(m.down.action, "hint:") {
+		down := m.down
+		m.down = target{}
+		if down != m.hit(v.X, v.Y) || m.origin != image.Pt(v.X, v.Y) {
+			return nil
+		}
+		key := strings.TrimPrefix(down.action, "hint:")
+		switch key {
+		case "Ctrl+C", "右键":
+			if m.selection != nil {
+				return m.copySelection()
+			}
+			return nil
+		case "Esc":
+			if m.selection != nil {
+				m.selection = nil
+				return nil
+			}
+			return m.key(tea.KeyMsg{Type: tea.KeyEsc})
+		case "Tab":
+			return m.key(tea.KeyMsg{Type: tea.KeyTab})
+		case "up", "down":
+			m.mentionKey(key)
+			return nil
+		}
+		return m.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)})
+	}
 	if m.selection != nil {
 		if handled, cmd := m.selectionMouse(v); handled {
 			return cmd
@@ -169,6 +223,8 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 				return nil
 			}
 			switch clicked.action {
+			case "focus":
+				m.focusID = clicked.id
 			case "packet":
 				return m.openPacket(clicked.id)
 			case "polls", "rollcalls":
@@ -270,10 +326,6 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		if m.bot && v.Y == 0 && v.X < 12 {
 			return m.switchRoom(m.g, false)
 		}
-		if v.Y == 0 && v.X >= m.w-10 && !m.typing && !m.compact() {
-			m.help = true
-			return nil
-		}
 		if v.Y == 0 {
 			return m.key(tea.KeyMsg{Type: tea.KeyTab})
 		}
@@ -282,7 +334,7 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 			m.origin = image.Pt(v.X, v.Y)
 			return nil
 		}
-		if v.Y == m.h-1 {
+		if v.Y == m.inputRow() {
 			m.typing = true
 			return nil
 		}
@@ -321,6 +373,8 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 // Anchor the bottom row to a message and an offset within it. Incoming
 // messages and prepended history cannot change the anchor's identity.
 func (m *model) moveRows(delta int) tea.Cmd {
+	m.resizeAnchor = bodyLine{}
+	m.focusID = 0
 	r := m.room()
 	i := r.current()
 	if i < 0 || delta == 0 {

@@ -305,6 +305,8 @@ func (m *model) insert(text string) tea.Cmd {
 	return nil
 }
 func (m *model) jump(id int) tea.Cmd {
+	m.resizeAnchor = bodyLine{}
+	m.focusID = 0
 	r := m.room()
 	m.finish("")
 	m.scroll = 0

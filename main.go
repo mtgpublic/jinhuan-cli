@@ -17,7 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.14.0"
+const version = "0.15.0"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -35,6 +35,7 @@ type room struct {
 	since           int64
 }
 type model struct {
+	terminalDark      bool
 	stickerGeneration int
 	preload           *packDownload
 	maintenance
@@ -107,7 +108,7 @@ func newModel(ctx context.Context, site, mode string) *model {
 	t.Placeholder = "写点什么…"
 	t.Focus()
 	t.SetCursorMode(textinput.CursorStatic)
-	t.PlaceholderStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#8395A3"))
+	t.PlaceholderStyle = lipgloss.NewStyle().Foreground(secondary)
 	m := &model{ctx: ctx, site: site, mode: mode, input: t, w: 90, h: 28, rooms: map[int]*room{}, cache: map[string]*picture{}}
 	if mode == "name" {
 		m.input.Placeholder = "输入尽欢登录名"
@@ -334,6 +335,9 @@ func (m *model) switchRoom(g int, bot bool) tea.Cmd {
 	}
 	m.remember()
 	m.room().draft = m.input.Value()
+	m.resizeAnchor = bodyLine{}
+	m.lastClick = bodyClick{}
+	m.focusID = 0
 	m.g, m.bot, m.botManage = g, bot, false
 	m.input.SetValue(m.room().draft)
 	m.input.CursorEnd()
@@ -503,6 +507,15 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.siteInput()
 		}
 	case tea.WindowSizeMsg:
+		if m.scroll > 0 && m.resizeAnchor.id == 0 && len(m.bodyRows) > 0 && m.page == nil && !m.menu && !m.zoom {
+			last := m.bodyRows[len(m.bodyRows)-1]
+			if last.id == m.room().selected && last.text != "" {
+				m.resizeAnchor = last
+			}
+		}
+		m.resizePending = m.resizeAnchor.id != 0
+		m.lastClick = bodyClick{}
+		m.focusID = 0
 		m.selection = nil
 		if m.page != nil && m.page.editor != nil {
 			m.page.editor.dragging = false
@@ -546,6 +559,7 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		m.groups = v.groups
 		m.g = v.groups[0].ID
 		m.openPositions()
+		m.applyTheme()
 		return m, tea.Batch(m.refresh(0), later(time.Second))
 	case groupSync:
 		m.synced(v)
@@ -602,6 +616,15 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		r := m.room()
 		if m.bot && !v.older {
 			m.botManage = v.h.CanManage
+		}
+		if (m.selection != nil || m.focusID != 0) && r.selected == 0 && len(r.messages) > 0 {
+			last := r.messages[len(r.messages)-1].ID
+			for _, item := range v.h.Items {
+				if item.ID > last {
+					r.selected = last
+					break
+				}
+			}
 		}
 		r.merge(v.h.Items)
 		if !v.older {
@@ -865,7 +888,7 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		}
 		return nil
 	}
-	i := r.current()
+	i := m.actionIndex()
 	if m.zoom {
 		if key == "esc" || key == "v" || key == "q" || key == "enter" || key == "ctrl+g" {
 			return m.closePhoto()
@@ -998,6 +1021,7 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			m.help = true
 			return nil
 		case "t":
+			m.resizeAnchor = bodyLine{}
 			m.size = (m.size + 1) % 3
 			m.status = "预览大小 · " + []string{"自动", "小", "大"}[m.size]
 			m.scroll = 0
@@ -1069,6 +1093,8 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		m.index = 0
 		return m.latest()
 	case "up", "down":
+		m.resizeAnchor = bodyLine{}
+		m.focusID = 0
 		if i < 0 {
 			return nil
 		}
@@ -1182,7 +1208,8 @@ func run() error {
 	removePrevious()
 	m := newModel(ctx, site, mode)
 	m.autoInstall = autoEnabled()
-	m.cell = detectCell()
+	m.cell, m.terminalDark = detectTerminal()
+	m.applyTheme()
 	_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(terminalOutput{os.Stdout}), tea.WithFilter(validWindow)).Run()
 	m.stopPlayback()
 	if m.siteView != nil {

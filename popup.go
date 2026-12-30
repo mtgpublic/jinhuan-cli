@@ -59,7 +59,7 @@ func (m *model) aboveSheet(top int) []string {
 
 func (m *model) panelTitle(p *panel, title string) string {
 	if m.popup(p) {
-		return active(fit(title, m.w-15)) + sky("[关闭] [返回] ")
+		return fit(title, m.w-15) + sky("[关闭] [返回] ")
 	}
 	return between(title, sky("[返回] "), m.w-1)
 }
@@ -76,12 +76,12 @@ func (m *model) panelView() string {
 }
 func (m *model) draftLine() string {
 	if m.typing {
-		return " " + mint(">") + " " + m.input.View()
+		return "  " + mint("›") + " " + m.input.View()
 	}
 	if m.input.Value() != "" {
-		return " " + muted(">  ") + light(simple(m.input.Value()))
+		return "  " + muted("› ") + light(simple(m.input.Value()))
 	}
-	return " " + muted(">  写点什么…")
+	return "  " + muted("› 写点什么…")
 }
 
 func (m *model) composerBar(y int, label string, popup bool) string {
@@ -108,16 +108,20 @@ func (m *model) composerBar(y int, label string, popup bool) string {
 	left := ""
 	add := func(name, key string) {
 		x := ansi.StringWidth(left)
-		button := "[" + name + "]"
+		button := " " + name + " "
 		end := x + ansi.StringWidth(button)
-		if end > available {
+		limit := available
+		if key != "more" && key != "draftMenu" && !popup && (label != "" || m.status != "") {
+			limit -= min(14, max(0, available-6))
+		}
+		if end > limit {
 			return
 		}
 		m.targets = append(m.targets, region{image.Rect(x, y, end, y+1), target{action: key}})
 		if popup && m.sheetAction == key {
 			left += active(button)
 		} else {
-			left += sky(button)
+			left += bold(button)
 		}
 	}
 	add("菜单", "more")
@@ -137,7 +141,14 @@ func (m *model) composerBar(y int, label string, popup bool) string {
 	mid := ""
 	if space > 0 {
 		if m.status != "" && !popup {
-			mid = gold(" " + simple(m.status) + " ")
+			status := simple(m.status)
+			style := muted
+			if strings.Contains(status, "失败") || strings.Contains(status, "不可用") || strings.Contains(status, "错误") {
+				style = failure
+			} else if strings.HasPrefix(status, "已") {
+				style = sky
+			}
+			mid = style(" " + status + " ")
 		} else if label != "" {
 			if ansi.StringWidth(label) >= space-1 {
 				mid = muted(label)
@@ -145,7 +156,7 @@ func (m *model) composerBar(y int, label string, popup bool) string {
 				mid = muted(" " + label + " ")
 			}
 		}
-		mid = fit(mid+line(strings.Repeat("─", max(0, space-ansi.StringWidth(mid)))), space)
+		mid = fit(mid, space)
 	}
 	return left + mid + right
 }
@@ -210,4 +221,55 @@ func (m *model) popupMouse(v tea.MouseMsg) tea.Cmd {
 	m.down = target{}
 	v.Y = y
 	return m.panelMouse(v)
+}
+
+func (m *model) inputRow() int {
+	if m.compact() {
+		return m.h - 1
+	}
+	return m.h - 2
+}
+
+// Only advertise shortcuts that apply to the current input mode.
+func (m *model) footerHints() string {
+	var hints [][2]string
+	switch {
+	case m.selection != nil && m.selection.text != "":
+		hints = [][2]string{{"Ctrl+C", "复制"}, {"右键", "复制"}, {"Esc", "取消选择"}}
+	case m.mention:
+		hints = [][2]string{{"↑↓", "选成员"}, {"Tab", "插入"}, {"Esc", "取消"}}
+	case m.contextID != 0:
+		hints = [][2]string{{"e", "更多操作"}, {"Esc", "收起"}}
+	case m.typing:
+		escape := "退出输入"
+		if m.room().file != nil {
+			escape = "移除附件"
+		}
+		hints = [][2]string{{"@", "提及"}, {"Esc", escape}}
+	default:
+		hints = [][2]string{{"i", "输入"}, {"g", "群聊"}, {"j/k", "选消息"}, {"r", "回复"}, {"v", "看图"}, {"?", "更多"}}
+	}
+	out := "  "
+	for i, h := range hints {
+		if i > 0 {
+			out += muted("  ·  ")
+		}
+		start := ansi.StringWidth(out)
+		out += bold(h[0]) + muted(" "+h[1])
+		end := ansi.StringWidth(out)
+		add := func(x1, x2 int, key string) {
+			m.targets = append(m.targets, region{image.Rect(x1, m.h-1, x2, m.h), target{action: "hint:" + key}})
+		}
+		switch h[0] {
+		case "j/k":
+			add(start, start+1, "j")
+			add(start+1, end, "k")
+		case "↑↓":
+			add(start, start+1, "up")
+			add(start+1, end, "down")
+		default:
+			add(start, end, h[0])
+		}
+	}
+	return out
 }

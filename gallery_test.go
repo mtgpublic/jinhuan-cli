@@ -102,6 +102,8 @@ func TestClickGallery(t *testing.T) {
 		if !strings.Contains(m.input.Value(), "@island") {
 			t.Fatal("name click")
 		}
+		clickAt(m, findButton(t, m, "focus", 119448, 0))
+		m.View()
 		clickAt(m, findButton(t, m, "r", 119448, 0))
 		if r.reply != 119448 {
 			t.Fatal("reply click")

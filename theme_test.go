@@ -1,0 +1,144 @@
+package main
+
+import (
+	"context"
+	"image"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+)
+
+func TestTerminalTheme(t *testing.T) {
+	for _, tc := range []struct {
+		reply, colors string
+		dark          bool
+	}{
+		{"\x1b]11;rgb:1111/2020/3030\x1b\\", "0;15", true},
+		{"\x1b]11;rgb:ff/fc/fe\a", "15;0", false},
+		{"", "0;7", false}, {"", "15;0", true},
+	} {
+		if darkBackground(tc.reply, tc.colors) != tc.dark {
+			t.Fatal(tc)
+		}
+	}
+	old := lipgloss.HasDarkBackground()
+	t.Cleanup(func() { lipgloss.SetHasDarkBackground(old) })
+	m := newModel(context.Background(), defaultSite, "demo")
+	m.terminalDark = true
+	m.mainMenu()
+	choose(t, m, "界面配色")
+	choose(t, m, "浅色背景")
+	if lipgloss.HasDarkBackground() || m.book.Theme != "light" {
+		t.Fatal("light override")
+	}
+	m.themeMenu()
+	choose(t, m, "跟随终端")
+	if !lipgloss.HasDarkBackground() || m.book.Theme != "" {
+		t.Fatal("automatic theme")
+	}
+}
+
+func TestMessageFocus(t *testing.T) {
+	m := newModel(context.Background(), defaultSite, "demo")
+	m.w, m.h = 100, 40
+	frame := ansi.Strip(m.View())
+	if strings.Count(frame, "+1") != 1 {
+		t.Fatal(frame)
+	}
+	original := findButton(t, m, "focus", 119447, 0)
+	clickAt(m, original)
+	m.View()
+	if findButton(t, m, "r", 119447, 0).Y != original.Y || m.readingHistory() {
+		t.Fatal("focus moved message")
+	}
+	m.key(letter("r"))
+	if m.room().reply != 119447 {
+		t.Fatal("keyboard reply targeted another message")
+	}
+	m.Update(update{read: true, h: history{Items: []message{{ID: 119450, Body: "新消息"}}}})
+	m.View()
+	if !m.readingHistory() || findButton(t, m, "r", 119447, 0).Y != original.Y {
+		t.Fatal("incoming message shifted focus")
+	}
+	clickAt(m, findButton(t, m, "latest", 0, 0))
+	m.View()
+	if m.focusID != 0 || m.readingHistory() {
+		t.Fatal("focus stuck")
+	}
+}
+
+func TestRepeatedTextClicks(t *testing.T) {
+	m := newModel(context.Background(), defaultSite, "demo")
+	m.room().messages = []message{{ID: 1, Body: "开始 Codex_15，测试中文。"}}
+	m.View()
+	for _, tc := range []struct {
+		x    int
+		want string
+	}{{12, "Codex_15"}, {21, "测试中文"}} {
+		pt := image.Pt(tc.x, m.feedTop()+len(m.bodyRows)-1)
+		for i := 1; i <= 3; i++ {
+			mouseAt(t, m, pt, tea.MouseActionPress, tea.MouseButtonLeft)
+			mouseAt(t, m, pt, tea.MouseActionRelease, tea.MouseButtonLeft)
+			m.View()
+			if i == 2 && (m.selection == nil || m.selection.text != tc.want) {
+				t.Fatalf("word: %+v", m.selection)
+			}
+			if i == 3 && (m.selection == nil || m.selection.text != m.room().messages[0].Body) {
+				t.Fatal("line")
+			}
+		}
+	}
+}
+
+func TestResizeKeepsReadingText(t *testing.T) {
+	m := newModel(context.Background(), defaultSite, "demo")
+	r := m.room()
+	r.messages = []message{{ID: 1, Body: strings.Repeat("窗口调整🙂 ABC ", 110)}}
+	r.selected = 1
+	m.scroll = 6
+	m.View()
+	last := m.bodyRows[len(m.bodyRows)-1]
+	end := last.offset + len(last.text) - 1
+	for _, w := range []int{40, 100, 5, 60, 90} {
+		m.Update(tea.WindowSizeMsg{Width: w, Height: 25})
+		m.View()
+		if w < 38 {
+			continue
+		}
+		row := m.bodyRows[len(m.bodyRows)-1]
+		if row.offset > end || row.offset+len(row.text) <= end {
+			t.Fatalf("lost byte %d at %d cols: %+v", end, w, row)
+		}
+	}
+}
+
+func TestFooterClickAndFocusedSend(t *testing.T) {
+	m := newModel(context.Background(), defaultSite, "demo")
+	m.w, m.h = 100, 40
+	m.View()
+	clickAt(m, findButton(t, m, "hint:i", 0, 0))
+	if !m.typing {
+		t.Fatal("input hint")
+	}
+	m.View()
+	clickAt(m, findButton(t, m, "hint:Esc", 0, 0))
+	if m.typing {
+		t.Fatal("escape hint")
+	}
+	m.View()
+	p := findButton(t, m, "focus", 119447, 0)
+	clickAt(m, p)
+	m.View()
+	clickAt(m, findButton(t, m, "hint:r", 0, 0))
+	if m.room().reply != 119447 {
+		t.Fatal("reply hint")
+	}
+	m.Update(posted{m: message{ID: 119450, Body: "新回复"}})
+	m.View()
+	if !m.readingHistory() || findButton(t, m, "focus", 119447, 0).Y != p.Y {
+		t.Fatal("send shifted history")
+	}
+}

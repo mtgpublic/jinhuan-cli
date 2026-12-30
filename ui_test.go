@@ -184,14 +184,18 @@ func TestCompactComposer(t *testing.T) {
 		m.room().reply = 0
 		m.status = ""
 		view := ansi.Strip(m.View())
-		if m.compact() && (len(m.hits) != h-3 || strings.Contains(view, "帮助") || strings.Contains(view, "消息流")) {
+		wantRows := h - 3
+		if h >= 16 {
+			wantRows--
+		}
+		if m.compact() && (len(m.hits) != wantRows || strings.Contains(view, "帮助") || strings.Contains(view, "消息流")) {
 			t.Fatal(size, view)
 		}
-		clickAt(m, image.Pt(4, h-1))
+		clickAt(m, image.Pt(4, m.inputRow()))
 		m.key(letter("草稿"))
 		m.room().reply = 119448
 		view = ansi.Strip(m.View())
-		if !m.typing || !strings.Contains(strings.Split(view, "\n")[h-1], "草稿") || !strings.Contains(view, "回复 #119448") || strings.Contains(view, "Ctrl+V") || strings.Contains(view, "Enter 发送") {
+		if !m.typing || !strings.Contains(strings.Split(view, "\n")[m.inputRow()], "草稿") || !strings.Contains(view, "回复 #119448") || strings.Contains(view, "Ctrl+V") || strings.Contains(view, "Enter 发送") {
 			t.Fatal(size, view)
 		}
 		m.status = "发送失败"

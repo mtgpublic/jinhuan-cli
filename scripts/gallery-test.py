@@ -56,7 +56,7 @@ def exercise(mode, config):
                  WAYLAND_DISPLAY="", JH_CLIP=sink, TERM="xterm-256color", JINHUAN_GRAPHICS=mode, XDG_CONFIG_HOME=config),
     )
     try:
-        frame = read_until("消息流")
+        frame = read_until("写点什么")
         y = row_of(frame, "这张我想留着做壁纸")
         for copy in ("ctrl", "right", "button"):
             send(f"\x1b[<0;6;{y}M\x1b[<32;13;{y}M\x1b[<0;13;{y}m".encode(), "[复制]")
@@ -68,8 +68,8 @@ def exercise(mode, config):
                 click(96, 38, "已复制")
             with open(sink) as result:
                 assert result.read() == "这张我想"
-        send(f"\x1b[<2;8;{y}M\x1b[<2;8;{y}m".encode(), "复制全文")
-        click(18, 36, "已复制")
+        context = send(f"\x1b[<2;8;{y}M\x1b[<2;8;{y}m".encode(), "复制全文")
+        click(18, row_of(context, "复制全文"), "已复制")
         with open(sink) as result:
             assert result.read() == "这张我想留着做壁纸！"
         marker = b"\x1bP0;1q" if mode == "sixel" else b"38;2;"
@@ -86,20 +86,20 @@ def exercise(mode, config):
             time.sleep(0.1)
         read_until("[3/3]")
         send(b"s", "已添加到表情包")
-        click(34, 40, "消息流")
+        click(34, 40, "写点什么")
         grid = click(16, 38, "收藏的表情")
         assert marker in grid and "壁纸".encode() in grid
         click(4, row_of(grid, "[A 上页]") + 1, "放入输入框")
         grid = send(b"q", "收藏的表情")
         click(22, row_of(grid, "[A 上页]"), "选择预览")
-        send(b"q", "消息流")
+        send(b"q", "写点什么")
         send(b"m", "消息收藏")
-        send(b"q", "消息流")
+        send(b"q", "写点什么")
         assert b"\x1bP0;1q" not in send(b"b", "图片已遮罩")
         assert b"\x1bP0;1q" not in send(b"v", "点击揭开")
         assert marker in click(50, 20, marker.decode())
         assert b"\x1bP0;1q" not in send(b"d", "点击揭开")
-        send(b"v", "消息流")
+        send(b"v", "写点什么")
         send(b"b", marker.decode())
         path = os.path.abspath("assets/moon.png").encode()
         send(b"\x1b[200~" + path + b"\x1b[201~", "待发送图片")
@@ -107,7 +107,7 @@ def exercise(mode, config):
         second = os.path.abspath("assets/dusk.png").encode()
         album = b'"' + path + b'" "' + second + b'"'
         tray = send(b"\x1b[200~" + album + b"\x1b[201~", "待发送 2 个附件")
-        menu = click(9, row_of(tray, "[附件]"), "待发送附件")
+        menu = click(9, row_of(tray, " 附件 "), "待发送附件")
         detail = click(4, row_of(menu, "待发送附件") + 2, "局部打码")
         click(4, row_of(detail, "局部打码"), "切换方式")
         send(b"\x1b[<0;5;8M\x1b[<32;18;12M\x1b[<0;18;12m", "已标记 1 处")
@@ -115,7 +115,7 @@ def exercise(mode, config):
         click(4, row_of(menu, "全部模糊"), "取消全部模糊")
         click(4, row_of(menu, "合成轮播"), "改为平铺")
         tray = click(4, row_of(menu, "继续输入"), "待发送 2 个附件")
-        frame = click(94, row_of(tray, "[附件]"), "#119451")
+        frame = click(94, row_of(tray, " 附件 "), "#119451")
         assert path not in frame and second not in frame
         assert "图片已遮罩".encode() in frame
         os.write(master, b"q")

@@ -32,20 +32,21 @@ func capabilities(reply string, force bool) cellSize {
 }
 
 // Probe once before the TUI starts, so replies can't end up in a login field.
-func detectCell() cellSize {
+func detectTerminal() (cellSize, bool) {
+	colors := os.Getenv("COLORFGBG")
 	mode := os.Getenv("JINHUAN_GRAPHICS")
-	if mode == "blocks" || !term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stdout.Fd()) {
-		return cellSize{}
+	if !term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stdout.Fd()) {
+		return cellSize{}, darkBackground("", colors)
 	}
 	raw, err := term.MakeRaw(os.Stdin.Fd())
 	if err != nil {
-		return cellSize{}
+		return cellSize{}, darkBackground("", colors)
 	}
 	defer term.Restore(os.Stdin.Fd(), raw)
 	var reply string
 	queryTerminal(func(read func() string) {
-		// Cell metrics first, then primary device attributes as the end marker.
-		os.Stdout.WriteString("\x1b[16t\x1b[c")
+		// Background and cell metrics first, then primary device attributes as the end marker.
+		os.Stdout.WriteString("\x1b]11;?\x1b\\\x1b[16t\x1b[c")
 		stop := time.Now().Add(180 * time.Millisecond)
 		for time.Now().Before(stop) && len(reply) < 256 {
 			reply += read()
@@ -55,5 +56,9 @@ func detectCell() cellSize {
 			time.Sleep(3 * time.Millisecond)
 		}
 	})
-	return capabilities(reply, mode == "sixel")
+	dark := darkBackground(reply, colors)
+	if mode == "blocks" {
+		return cellSize{}, dark
+	}
+	return capabilities(reply, mode == "sixel"), dark
 }

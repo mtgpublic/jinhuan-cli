@@ -3,6 +3,9 @@ package main
 import (
 	"image"
 	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -14,9 +17,9 @@ const bodyIndent = "     "
 // A visual row is identified by its message and position within the block.
 // Keep soft wraps out of the clipboard, but preserve explicit line breaks.
 type bodyLine struct {
-	id, row int
-	text    string
-	wrapped bool
+	id, row, offset int
+	text            string
+	wrapped         bool
 }
 
 func (line bodyLine) contains(x int) bool {
@@ -91,14 +94,87 @@ func (s *textSelection) highlight(line bodyLine) string {
 	return bodyIndent + light(line.text[:i]) + active(line.text[i:j]) + light(line.text[j:])
 }
 
+type bodyClick struct {
+	line   bodyLine
+	column int
+	count  int
+	at     time.Time
+}
+
+// Keep letters and numbers together, and select a continuous CJK phrase
+// without swallowing adjacent punctuation or a Latin username.
+func wordClass(r rune) int {
+	switch {
+	case unicode.In(r, unicode.Han, unicode.Hangul, unicode.Hiragana, unicode.Katakana):
+		return 1
+	case unicode.IsLetter(r) || unicode.IsNumber(r) || r == '_':
+		return 2
+	case unicode.IsSpace(r):
+		return 3
+	}
+	return 0
+}
+
+func (line bodyLine) word(x int) (int, int) {
+	start, end := line.cluster(x)
+	r, _ := utf8.DecodeRuneInString(line.text[start:])
+	class := wordClass(r)
+	if class == 0 {
+		return start, end
+	}
+	g := uniseg.NewGraphemes(line.text)
+	left := 0
+	for g.Next() {
+		i, j := g.Positions()
+		r, _ := utf8.DecodeRuneInString(g.Str())
+		if wordClass(r) != class {
+			if i >= end {
+				break
+			}
+			left = j
+		} else if i >= start {
+			end = j
+		}
+	}
+	return left, end
+}
+
+func (m *model) bodyClickReleased(s *textSelection) {
+	row := s.rows[s.start.Y]
+	m.focusID = row.id
+	last := m.lastClick
+	start, end := row.cluster(s.start.X)
+	count := 1
+	if last.line == row && last.column == start && time.Since(last.at) < 400*time.Millisecond {
+		count = last.count%3 + 1
+	}
+	m.lastClick = bodyClick{row, start, count, time.Now()}
+	switch count {
+	case 1:
+		m.selection = nil
+		return
+	case 2:
+		start, end = row.word(s.start.X)
+	case 3:
+		start, end = 0, len(row.text)
+	}
+	s.text = row.text[start:end]
+	s.spans[row] = [2]int{start, end}
+}
+
 func (m *model) selectionMouse(v tea.MouseMsg) (bool, tea.Cmd) {
 	s := m.selection
 	if s.dragging && (v.Action == tea.MouseActionMotion || v.Action == tea.MouseActionRelease) {
 		s.extend(image.Pt(v.X, v.Y-m.feedTop()))
 		if v.Action == tea.MouseActionRelease {
 			s.dragging = false
-			if s.text == "" {
-				m.selection = nil
+			if image.Pt(v.X, v.Y-m.feedTop()) == s.start {
+				m.bodyClickReleased(s)
+			} else {
+				m.lastClick = bodyClick{}
+				if s.text == "" {
+					m.selection = nil
+				}
 			}
 		}
 		return true, nil

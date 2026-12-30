@@ -26,7 +26,7 @@ func (m *model) mainMenu() tea.Cmd {
 		p.add("源站群聊 · 终端内打开   W", m.enterSite)
 	}
 	r := m.room()
-	if i := r.current(); i >= 0 {
+	if i := m.actionIndex(); i >= 0 {
 		msg := r.messages[i]
 		p.add(fmt.Sprintf("消息操作  #%d   E", msg.ID), func() tea.Cmd { return m.messageMenu(msg, 0) })
 	}
@@ -86,6 +86,7 @@ func (m *model) mainMenu() tea.Cmd {
 		return m.ask("请输入帖子编号", "", func(v string) tea.Cmd { return m.insert("No." + v + " ") })
 	})
 	p.add("导出已加载消息", m.export)
+	p.add("界面配色 · 跟随终端 / 深色 / 浅色", m.themeMenu)
 	p.add("切换图片遮罩   B", func() tea.Cmd { m.finish(""); return m.toggleMask() })
 	p.add("回到最新消息", func() tea.Cmd { m.finish(""); return m.latest() })
 	p.add("切换群聊", func() tea.Cmd { m.finish(""); return m.key(tea.KeyMsg{Type: tea.KeyTab}) })
