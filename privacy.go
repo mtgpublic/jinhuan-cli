@@ -44,6 +44,12 @@ func (m *model) handleKey(k tea.KeyMsg) tea.Cmd {
 	if !m.escAt.IsZero() {
 		at := m.escAt
 		m.escAt = time.Time{}
+		// Some terminals deliver the Meta prefix as a separate event.
+		// Only join a short gap so Esc followed by a normal V still works.
+		if m.typing && m.page == nil && !m.menu && !m.zoom && !k.Paste && (k.String() == "v" || k.String() == "V") && time.Since(at) < 80*time.Millisecond {
+			k.Alt = true
+			return m.key(k)
+		}
 		if k.Type == tea.KeyEsc && time.Since(at) <= escapeInterval {
 			m.stopPlayback()
 			m.hidden = true

@@ -46,7 +46,7 @@ def exercise(mode, config):
     sink = os.path.join(config, "clipboard")
     xclip = os.path.join(config, "xclip")
     with open(xclip, "w") as script:
-        script.write('#!/bin/sh\ncat > "$JH_CLIP"\n')
+        script.write('#!/bin/sh\ncase "$*" in *"image/png -o") cat assets/moon.png;; *) cat > "$JH_CLIP";; esac\n')
     os.chmod(xclip, 0o700)
     resize(100, 40)
     proc = subprocess.Popen(
@@ -137,6 +137,14 @@ def exercise(mode, config):
         frame = click(94, row_of(tray, " 附件 "), "写点什么")
         assert path not in frame and second not in frame
         assert "图片已遮罩".encode() in frame
+        send("i图片配文".encode(), "图片配文")
+        tray = send(b"\x1bv", "待发送图片")
+        assert "图片配文".encode() in send(b"\r", "写点什么")
+        send(b"/title", "聊天标题")
+        names = send(b"\r", "OpenAI ChatGPT")
+        chosen = click(4, row_of(names, "Anthropic Claude"), "Anthropic Claude")
+        if mode == "sixel":
+            assert b"\x1b[1;2H\x1bP0;1q" in chosen
         os.write(master, b"q")
         assert proc.wait(timeout=3) == 0
         print(mode, "slash commands, selection, clipboard, gallery, sticker grid, resize, masking, multi-paste, drag redaction and send passed", flush=True)

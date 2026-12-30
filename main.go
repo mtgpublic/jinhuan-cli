@@ -17,10 +17,12 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.17.1"
+const version = "0.17.2"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
+	direction, oldest int
+	alertState
 	replyDraft      replyRef
 	receipt         int
 	seen            map[int]bool
@@ -36,6 +38,7 @@ type room struct {
 	since           int64
 }
 type model struct {
+	logo              titleRaster
 	slash             *slashPicker
 	terminalDark      bool
 	stickerGeneration int
@@ -200,7 +203,11 @@ func (m *model) refresh(before int) tea.Cmd {
 	r := m.room()
 	after, since := r.after, r.since
 	anchor, ahead := r.selected, r.ahead
-	if ahead && before == 0 && len(r.messages)-r.current() > 10 {
+	threshold := 10
+	if r.direction > 0 {
+		threshold = lookAhead + 1
+	}
+	if ahead && before == 0 && len(r.messages)-r.current() > threshold {
 		m.loading = false
 		return nil
 	}
@@ -257,55 +264,17 @@ func (m *model) refresh(before int) tea.Cmd {
 
 // Keep only a short window of full-color thumbnails. Fetch other attachments on demand.
 func (m *model) images() tea.Cmd {
-	r := m.room()
-	keep := map[string]bool{}
-	var urls []string
-	current := r.current()
-	if m.zoom {
-		current = m.photoMessage()
-	}
-	for i := current; i >= 0 && i >= current-10; i-- {
-		// Keep whole albums together, but bound the decoded thumbnail cache.
-		if i != current && (m.zoom || len(keep) >= 24) {
-			break
-		}
-		if m.s != nil && !m.zoom {
-			for j, k := range r.messages[i].platformKeys() {
-				if !keep[k] && (!m.masked || m.shown[target{r.messages[i].ID, j, "sticker:" + k}]) {
-					keep[k] = true
-					urls = append(urls, k)
-				}
-			}
-		}
-		pics := r.messages[i].pics()
-		if len(pics) == 0 {
-			continue
-		}
-		for index, pic := range pics {
-			if m.zoom && i == current {
-				if index != m.index {
-					continue
-				}
-				if m.rawPhoto {
-					pic.U = pic.originalURL()
-				}
-			}
-			if !m.covered(r.messages[i].ID, index) && !keep[pic.U] {
-				keep[pic.U] = true
-				urls = append(urls, pic.U)
-			}
-		}
-	}
+	urls, urgent, keep := m.imageQueue()
 	if len(m.cache) > 20 && m.s != nil && !m.zoom {
 		for u := range m.cache {
-			if !keep[u] {
+			if p := m.cache[u]; !keep[u] && (p == nil || p.img != nil || p.err != nil) {
 				delete(m.cache, u)
 			}
 		}
 	}
 	var cmds []tea.Cmd
-	for _, u := range urls {
-		if m.active >= 3 {
+	for i, u := range urls {
+		if m.active >= 3 || i >= urgent && m.active >= 2 {
 			break
 		}
 		if _, ok := m.cache[u]; !ok {
@@ -347,6 +316,8 @@ func (m *model) switchRoom(g int, bot bool) tea.Cmd {
 	m.lastClick = bodyClick{}
 	m.focusID = 0
 	m.g, m.bot, m.botManage = g, bot, false
+	m.lastGroups = time.Time{}
+	m.room().direction, m.room().oldest = 0, 0
 	m.input.SetValue(m.room().draft)
 	m.input.CursorEnd()
 	m.serial++
@@ -609,6 +580,7 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 				m.stopPlayback()
 				m.selection = nil
 				m.room().members = nil
+				m.room().alertState = alertState{}
 				m.shown = nil
 				m.room().messages = nil
 				m.room().after = 0
@@ -628,7 +600,7 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			m.lastSocket = time.Now()
 		}
 		if !v.read {
-			return m, nil
+			return m, m.prefetchHistory()
 		}
 		if m.status == errAccess.Error() {
 			m.status = ""
@@ -646,6 +618,9 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
+		if !v.older && !m.bot {
+			r.liveCounts(v.h.Items, v.h.Changed)
+		}
 		r.merge(v.h.Items)
 		if !v.older {
 			r.ahead = v.h.MoreAfter
@@ -661,8 +636,11 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		if v.older {
-			if len(v.h.Items) == 0 {
-				m.status = "已经到最早一条了"
+			if len(v.h.Items) == 0 && len(r.messages) > 0 {
+				r.oldest = r.messages[0].ID
+				if r.current() == 0 {
+					m.status = "已经到最早一条了"
+				}
 			}
 			return m, m.images()
 		}
@@ -685,9 +663,11 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		if v.h.More && len(v.h.Items) >= 100 {
 			m.lastRead = time.Time{}
 		}
-		return m, m.images()
+		return m, tea.Batch(m.images(), m.prefetchHistory())
 	case picture:
-		m.cache[v.url] = &v
+		if _, requested := m.cache[v.url]; requested {
+			m.cache[v.url] = &v
+		}
 		m.active--
 		return m, m.images()
 	case notice:
@@ -886,6 +866,11 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 	m.status = ""
+	if imagePasteKey(k) && !m.zoom && !m.menu {
+		m.mention = false
+		m.slash = nil
+		return m.paste(false)
+	}
 	r := m.room()
 	if m.mention {
 		if handled := m.mentionKey(key); handled {
@@ -1091,8 +1076,6 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		}
 	}
 	switch key {
-	case "alt+v":
-		return m.paste(false)
 	case "ctrl+v":
 		return m.paste(true)
 	case "ctrl+l":
@@ -1152,7 +1135,10 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		}
 		m.index = 0
 		m.scroll = 0
-		return m.images()
+		if key == "up" {
+			return m.browse(-1)
+		}
+		return m.browse(1)
 	case "pgup", "pgdown":
 		delta := max(1, len(m.hits)-2)
 		if key == "pgdown" {

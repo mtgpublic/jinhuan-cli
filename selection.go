@@ -162,6 +162,19 @@ func (m *model) bodyClickReleased(s *textSelection) {
 	s.spans[row] = [2]int{start, end}
 }
 
+func (s *textSelection) contains(x, y int) bool {
+	if y < 0 || y >= len(s.rows) {
+		return false
+	}
+	row := s.rows[y]
+	span, ok := s.spans[row]
+	if !ok || !row.contains(x) {
+		return false
+	}
+	start, _ := row.cluster(x)
+	return start >= span[0] && start < span[1]
+}
+
 func (m *model) selectionMouse(v tea.MouseMsg) (bool, tea.Cmd) {
 	s := m.selection
 	if s.dragging && (v.Action == tea.MouseActionMotion || v.Action == tea.MouseActionRelease) {
@@ -180,7 +193,7 @@ func (m *model) selectionMouse(v tea.MouseMsg) (bool, tea.Cmd) {
 		return true, nil
 	}
 	if v.Action == tea.MouseActionPress {
-		if v.Button == tea.MouseButtonRight && s.text != "" {
+		if v.Button == tea.MouseButtonRight && s.text != "" && s.contains(v.X, v.Y-m.chatTop) {
 			return true, m.copySelection()
 		}
 		if v.Button == tea.MouseButtonLeft && m.hit(v.X, v.Y).action == "copySelection" {

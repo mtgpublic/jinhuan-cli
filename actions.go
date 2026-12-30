@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func (m *model) copyText(text string) tea.Cmd {
@@ -153,6 +154,9 @@ func (m *model) mutate(msg message, op, value string) tea.Cmd {
 		if out.Message.ID != msg.ID {
 			return m.report(fmt.Errorf("未收到消息回执"))
 		}
+		if op == "delete" {
+			m.room().liveCounts(nil, []message{out.Message})
+		}
 		m.room().merge([]message{out.Message})
 		if op == "reactions" && slices.ContainsFunc(out.Message.Reactions, func(r reaction) bool { return r.Emoji == value && r.Mine }) {
 			m.usedEmoji(value)
@@ -191,19 +195,36 @@ func (m *model) mutate(msg message, op, value string) tea.Cmd {
 	return apply()
 }
 func (m *model) related(msg message, kind string) tea.Cmd {
+	return m.relatedItems(msg, kind, false)
+}
+func (m *model) relatedItems(msg message, kind string, quick bool) tea.Cmd {
 	type entry struct {
 		ID                          int
+		At                          int64
+		Image                       bool
 		Name, Username, Emoji, Text string
 	}
 	var out struct{ Items []entry }
 	apply := func() tea.Cmd {
+		if kind == "replies" && quick && len(out.Items) == 1 {
+			return m.jump(out.Items[0].ID)
+		}
 		p := m.show("消息 #" + strconv.Itoa(msg.ID))
+		if kind == "replies" {
+			p.title = fmt.Sprintf("%d 条回复 · 选择跳转", len(out.Items))
+		}
 		for _, x := range out.Items {
 			name := x.Name
 			if name == "" {
 				name = x.Username
 			}
 			if kind == "replies" {
+				if x.At > 0 {
+					name += "  " + messageTime(time.Unix(x.At, 0), time.Now())
+				}
+				if x.Text == "" && x.Image {
+					x.Text = "[图片]"
+				}
 				p.add(name+"  "+x.Text, func() tea.Cmd { return m.jump(x.ID) })
 			} else {
 				p.add(m.reactionLabel(x.Emoji)+"  "+name, nil)
@@ -218,7 +239,7 @@ func (m *model) related(msg message, kind string) tea.Cmd {
 			}
 		} else {
 			for _, x := range m.room().messages {
-				if x.Reply != nil && x.Reply.ID == msg.ID {
+				if !x.Deleted && x.Reply != nil && x.Reply.ID == msg.ID {
 					out.Items = append(out.Items, entry{Name: x.User.label(), ID: x.ID, Text: x.Body})
 				}
 			}

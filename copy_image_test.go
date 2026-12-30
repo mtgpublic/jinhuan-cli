@@ -88,6 +88,13 @@ esac
 	if b.room().file == nil || b.input.Value() != "保留配文" || len(b.room().messages) != 1 {
 		t.Fatal("paste did not stage attachment", b.status)
 	}
+	b.room().file = nil
+	b.typing = true
+	_, cmd := b.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'v'}, Alt: true})
+	runCmd(t, b, cmd)
+	if b.room().file == nil || b.input.Value() != "保留配文" || !b.typing {
+		t.Fatal("Alt+V did not preserve caption")
+	}
 	clickControl(t, b, "send", 0)
 	history, e := a.s.read(8, msg.ID, 0, 0)
 	if e != nil || len(history.Items) != 1 {

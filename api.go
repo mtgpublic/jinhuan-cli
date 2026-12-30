@@ -15,6 +15,8 @@ import (
 )
 
 type group struct {
+	AtMe            int `json:"at_me"`
+	RxMe            int `json:"rx_me"`
 	Pinned          bool
 	Notify          int `json:"notify_level"`
 	Online, Members int

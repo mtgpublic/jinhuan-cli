@@ -98,6 +98,10 @@ func dibPNG(dib []byte) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
+func imagePasteKey(k tea.KeyMsg) bool {
+	return k.Type == tea.KeyRunes && !k.Paste && k.Alt && len(k.Runes) == 1 && (k.Runes[0] == 'v' || k.Runes[0] == 'V')
+}
+
 func (m *model) paste(allowText bool) tea.Cmd {
 	if m.room().file != nil && m.room().file.source != nil {
 		m.status = "请先移除已有附件"

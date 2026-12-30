@@ -24,7 +24,8 @@ type slashItem struct {
 }
 
 var slashAliases = map[string]string{
-	"g": "group groups 换群 群聊 群聊选择", "h": "help 帮助", "m": "menu 功能",
+	"title": "logo 标题 图标 字样 外观",
+	"g":     "group groups 换群 群聊 群聊选择", "h": "help 帮助", "m": "menu 功能",
 	"s": "stickers 收藏表情 表情包", "emoji": "表情包", "f": "favorites 收藏消息",
 	"search": "find 查找 历史", "latest": "bottom 回到底部", "theme": "配色 主题",
 	"img": "发图", "b": "mask 模糊", "e": "action", "update": "升级 检查更新",

@@ -12,11 +12,11 @@ import (
 // Ship the notes with the binary so manual replacements and offline starts
 // show the changes for the running version, even if another release exists.
 var releaseNotes = []string{
-	"自己的消息靠右，显示本人昵称",
-	"右键消息可回复、复读和收藏",
-	"右键自己的消息可编辑或撤回",
-	"当天只显示时间，跨天加日期",
-	"更新公告可在更新菜单里重看",
+	"输入 /title 更换标题和图标",
+	"输入框上方可跳到提及与回应",
+	"点原消息下的回复可跳转查看",
+	"修复空行和弹窗上方右键失效",
+	"历史图片预载，Alt+V 粘贴图片",
 }
 
 const seenRelease = "seen-release"

@@ -560,7 +560,7 @@ func (m *model) siteKey(k tea.KeyMsg) tea.Cmd {
 			return nil
 		}))
 	}
-	if k.Type == tea.KeyCtrlV {
+	if k.Type == tea.KeyCtrlV || imagePasteKey(k) {
 		return m.sitePaste("", true)
 	}
 	if k.Type == tea.KeyRunes && (k.Paste || len(k.Runes) > 1) {

@@ -10,6 +10,8 @@ import (
 )
 
 type interaction struct {
+	chatTop       int
+	chatRegions   []region
 	lastClick     bodyClick
 	resizeAnchor  bodyLine
 	resizePending bool
@@ -83,6 +85,47 @@ func (m *model) messageAction(id int, key string) tea.Cmd {
 	return nil
 }
 
+// Use the last painted viewport, including the narrower viewport above a
+// sheet. Each separator row belongs to the nearest visible message.
+func (m *model) openMessageAt(v tea.MouseMsg) tea.Cmd {
+	y := v.Y - m.chatTop
+	if y < 0 || y >= len(m.hits) {
+		return nil
+	}
+	id := m.hits[y]
+	if id == 0 && y > 0 {
+		id = m.hits[y-1]
+	}
+	if id == 0 && y+1 < len(m.hits) {
+		id = m.hits[y+1]
+	}
+	if id == 0 {
+		return nil
+	}
+	msg, ok := m.room().replySource(id)
+	if !ok {
+		return nil
+	}
+	index := 0
+	for _, r := range m.chatRegions {
+		if r.id == id && image.Pt(v.X, v.Y).In(r.Rectangle) {
+			index = r.index
+			break
+		}
+	}
+	m.down = target{}
+	m.dragging, m.mention = false, false
+	m.selection = nil
+	m.pressedPanel = nil
+	m.sheetAction = ""
+	m.page = nil
+	if m.sending || m.pasting {
+		m.status = "附件或消息正在处理，请稍后再操作"
+		return nil
+	}
+	return m.messageMenu(msg, index)
+}
+
 func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 	if m.mode == "start" && m.w >= 38 && m.h >= 10 && v.Action == tea.MouseActionPress && v.Button == tea.MouseButtonLeft {
 		if hit := m.hit(v.X, v.Y); hit.action != "" {
@@ -97,11 +140,19 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		m.help = false
 		return nil
 	}
-	if m.help || m.sending || m.pasting || m.h < 10 || m.w < 38 || (m.mode != "chat" && m.mode != "demo") {
+	if m.help || (m.sending || m.pasting) && v.Button != tea.MouseButtonRight || m.h < 10 || m.w < 38 || (m.mode != "chat" && m.mode != "demo") {
 		return nil
 	}
 	if m.zoom {
 		return m.viewerMouse(v)
+	}
+	if v.Action == tea.MouseActionPress && v.Button == tea.MouseButtonRight && (m.menu || m.slash != nil) {
+		if v.Y >= m.chatTop && v.Y < m.chatTop+len(m.hits) {
+			m.menu = false
+			m.slash = nil
+			return m.openMessageAt(v)
+		}
+		return nil
 	}
 	if m.menu {
 		if v.Action != tea.MouseActionPress {
@@ -240,7 +291,9 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 			case "jump":
 				return m.jump(clicked.id)
 			case "replies":
-				return m.related(message{ID: clicked.id}, "replies")
+				return m.relatedItems(message{ID: clicked.id}, "replies", true)
+			case "alert":
+				return m.nextAlert(clicked.id)
 			case "draftMenu":
 				return m.draftMenu()
 			case "draftReveal":
@@ -251,6 +304,8 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 				return m.latest()
 			case "emojiPicker", "savedEmoji", "stickerList", "more":
 				return m.shortcut(clicked.action)
+			case "title":
+				return m.titleMenu()
 			case "updateClient":
 				return m.updatesMenu()
 			case "send":
@@ -286,6 +341,9 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 	}
 	m.dragging = false
 	m.down = target{}
+	if v.Button == tea.MouseButtonRight {
+		return m.openMessageAt(v)
+	}
 	if m.mention {
 		n := v.Y - m.menuY
 		if v.Button == tea.MouseButtonLeft && n >= 0 && n < len(m.visible) {
@@ -311,7 +369,7 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		if v.Y == 0 {
 			return m.key(tea.KeyMsg{Type: tea.KeyTab})
 		}
-		if hit := m.hit(v.X, v.Y); hit.action == "showReply" || hit.action == "cancelReply" || hit.action == "emojiPicker" || hit.action == "savedEmoji" || hit.action == "stickerList" || hit.action == "latest" || hit.action == "more" || hit.action == "send" || hit.action == "draftReveal" || hit.action == "draftMenu" {
+		if hit := m.hit(v.X, v.Y); hit.action == "alert" || hit.action == "showReply" || hit.action == "cancelReply" || hit.action == "emojiPicker" || hit.action == "savedEmoji" || hit.action == "stickerList" || hit.action == "latest" || hit.action == "more" || hit.action == "send" || hit.action == "draftReveal" || hit.action == "draftMenu" {
 			m.down = hit
 			m.origin = image.Pt(v.X, v.Y)
 			return nil
@@ -327,20 +385,11 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		return nil
 	}
 	m.status = ""
-	id := m.hits[y]
 	switch v.Button {
 	case tea.MouseButtonWheelUp:
 		return m.moveRows(3)
 	case tea.MouseButtonWheelDown:
 		return m.moveRows(-3)
-	case tea.MouseButtonRight:
-		if msg, ok := m.room().replySource(id); ok {
-			index := 0
-			if hit := m.hit(v.X, v.Y); hit.action == "photo" || hit.action == "inlineFrame" {
-				index = hit.index
-			}
-			return m.messageMenu(msg, index)
-		}
 	case tea.MouseButtonLeft:
 		if y < len(m.bodyRows) && m.bodyRows[y].contains(v.X) {
 			pt := image.Pt(v.X, y)
@@ -364,6 +413,10 @@ func (m *model) moveRows(delta int) tea.Cmd {
 	i := r.current()
 	if i < 0 || delta == 0 {
 		return nil
+	}
+	r.direction = 1
+	if delta > 0 {
+		r.direction = -1
 	}
 	frames := m.frames
 	defer func() { m.frames = frames }()
@@ -405,7 +458,7 @@ func (m *model) moveRows(delta int) tea.Cmd {
 	if i == len(r.messages)-1 && off == 0 && !r.ahead {
 		r.selected = 0
 	}
-	return m.images()
+	return m.browse(r.direction)
 }
 
 type roster struct {

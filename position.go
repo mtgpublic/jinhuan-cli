@@ -14,6 +14,7 @@ import (
 
 type position struct{ ID, Scroll int }
 type reading struct {
+	Title                                  titleSettings
 	Theme                                  string
 	aead                                   cipher.AEAD
 	Pinned, Recent, EmojiOrder, SavedEmoji []string
@@ -109,12 +110,14 @@ func (m *model) mergeSent(msg message) {
 	} else if !m.readingHistory() {
 		r.selected = 0
 	}
+	r.liveCounts([]message{msg}, nil)
 	r.merge([]message{msg})
 }
 
 // While browsing a distant bookmark, page forward on demand. Jumping to
 // latest discards the historical window instead of joining disjoint ranges.
 func (m *model) latest() tea.Cmd {
+	m.room().direction = 0
 	m.resizeAnchor = bodyLine{}
 	m.focusID = 0
 	r := m.room()

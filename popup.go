@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"image"
 	"strings"
 
@@ -54,7 +55,7 @@ func (m *model) aboveSheet(top int) []string {
 		if top >= 5 {
 			lines = append(lines, m.header())
 		}
-		lines = append(lines, m.feed(m.w, top-len(lines))...)
+		lines = append(lines, m.feed(m.w, top-len(lines), len(lines))...)
 		// The history is scrollable, but clicks must not activate links behind the popup.
 		m.targets = nil
 		for len(lines) < top {
@@ -113,8 +114,22 @@ func (m *model) composerBar(y int, label string, popup bool) string {
 	} else if hasDraft {
 		addRight(mint("[发送]"), "send")
 	}
+	alerts := !popup && !m.bot && len(r.alerts) > 0
 	if !popup && m.readingHistory() {
-		addRight(active("[回到底部]"), "latest")
+		label := "[回到底部]"
+		if alerts && m.w < 50 {
+			label = "[底部]"
+		}
+		addRight(active(label), "latest")
+	}
+	if alerts {
+		a := r.alerts[0]
+		label := fmt.Sprintf("[%s %d]", a.label(), len(r.alerts))
+		if w-ansi.StringWidth(right)-ansi.StringWidth(label) < 14 {
+			label = "[" + a.label() + "]"
+		}
+		addRight(gold(label), "alert")
+		m.targets[len(m.targets)-1].id = a.ID
 	}
 	available := w - ansi.StringWidth(right)
 	left := ""
@@ -204,6 +219,9 @@ func (m *model) popupMouse(v tea.MouseMsg) tea.Cmd {
 		return nil
 	}
 	if y < 0 {
+		if v.Action == tea.MouseActionPress && v.Button == tea.MouseButtonRight {
+			return m.openMessageAt(v)
+		}
 		if v.Button == tea.MouseButtonWheelUp {
 			return m.moveRows(3)
 		}

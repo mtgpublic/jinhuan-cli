@@ -357,15 +357,18 @@ func (m *model) messageLines(msg message, w, h int, selected bool) ([]string, ma
 		}
 	}
 	if msg.ReplyCount > 0 {
-		links[len(lines)] = []region{{image.Rect(5, 0, 18, 1), target{msg.ID, 0, "replies"}}}
-		lines = append(lines, body+muted(fmt.Sprintf("%d 条回复", msg.ReplyCount)))
+		label := fmt.Sprintf("[↪ %d 条回复 · 跳转]", msg.ReplyCount)
+		links[len(lines)] = []region{{image.Rect(5, 0, 5+ansi.StringWidth(label), 1), target{msg.ID, 0, "replies"}}}
+		lines = append(lines, body+sky(label))
 	}
 	if len(lines) == 2 {
 		lines = append(lines, body+muted("此消息请在网页端查看"))
 	}
 	return append(lines, "", ""), links, textRows
 }
-func (m *model) feed(w, h int) []string {
+func (m *model) feed(w, h, top int) []string {
+	m.chatTop = top
+	m.chatRegions = nil
 	m.hits = make([]int, h)
 	m.bodyRows = make([]bodyLine, h)
 	r := m.room()
@@ -384,6 +387,7 @@ func (m *model) feed(w, h int) []string {
 	for i := current; i >= 0 && end > 0; i-- {
 		msg := r.messages[i]
 		block, links, textRows := m.block(msg, w, h, i == focus && m.page == nil && !m.menu)
+		contentEnd := len(block) - 2
 		if i == current {
 			// Preserve the last visible character across repeated width changes.
 			if anchor := m.resizeAnchor; m.resizePending && anchor.id != 0 && msg.ID == anchor.id && m.page == nil && !m.menu {
@@ -429,12 +433,15 @@ func (m *model) feed(w, h int) []string {
 					visible[n] = m.selection.highlight(text)
 				}
 			}
-			if row != "" {
+			if row != "" || original < contentEnd && original > 0 {
 				m.hits[j] = msg.ID
 			}
 			for _, link := range links[original] {
-				link.Rectangle = link.Add(image.Pt(0, j+m.feedTop()))
+				link.Rectangle = link.Add(image.Pt(0, j+top))
 				m.targets = append(m.targets, link)
+				if link.action == "photo" || link.action == "inlineFrame" {
+					m.chatRegions = append(m.chatRegions, link)
+				}
 			}
 		}
 		block = visible
@@ -453,6 +460,8 @@ func (m *model) feedTop() int {
 func (m *model) View() string {
 	m.frames = nil
 	m.targets = nil
+	m.hits = nil
+	m.chatRegions = nil
 	if m.player != nil && m.player.inline != nil {
 		defer m.stopInvisibleVideo()
 	}
@@ -499,7 +508,7 @@ func (m *model) View() string {
 			"  1 / +     直接复读正文，@ 搜索成员",
 			"  鼠标      点击看图、点击昵称 @、右键菜单",
 			"  复制      拖选后 Ctrl+C 或右键，双击选词，三击选行",
-			"  y         粘贴图片，也可用 Ctrl+V",
+			"  Alt+V     输入中粘贴图片，浏览时也可按 y",
 			"  u         输入本地图片路径",
 			"  v         预览图片，a/d 切图，o 打开原图",
 			"  看图      双击或滚轮缩放，拖动平移，点空白关闭",
@@ -553,7 +562,7 @@ func (m *model) View() string {
 		footer++
 	}
 	bodyH := h - len(lines) - footer
-	lines = append(lines, m.feed(w, bodyH)...)
+	lines = append(lines, m.feed(w, bodyH, len(lines))...)
 	for len(lines) < h-footer {
 		lines = append(lines, "")
 	}
@@ -624,23 +633,10 @@ func (m *model) header() string {
 	if m.masked {
 		badge = gold("遮罩")
 	}
-	title := "  " + bold("尽欢") + "   " + badge + "    " + bold("# "+simple(g.Name))
-	if m.bot {
-		title = sky(" [返回群聊] BOT 空间 · "+simple(g.Name)) + "  " + badge
-	}
-	if g.Members > 0 {
-		title += muted(fmt.Sprintf("  %d/%d 在线", g.Online, g.Members))
-	}
-	if g.Notice != "" && m.w > 72 {
-		title += muted("  ·  公告  " + simple(g.Notice))
-	}
 	access := ""
 	if !m.zoom {
 		type button struct{ label, action string }
 		var buttons []button
-		if m.w < 64 && !m.bot {
-			title = " " + bold("# "+simple(g.Name)) + "   " + badge
-		}
 		if m.installed {
 			buttons = append(buttons, button{"更新成功·请重启", "updateClient"})
 		} else if m.installFailed {
@@ -661,7 +657,7 @@ func (m *model) header() string {
 			access = sky(label) + access
 		}
 	}
-	return between(title, access, m.w-1)
+	return m.chatHeading(g, badge, access)
 }
 
 func (m *model) viewer(msg message, pics []media) string {
