@@ -12,6 +12,16 @@ import (
 
 func (m *model) mainMenu() tea.Cmd {
 	p := m.show("群聊菜单")
+	if m.bot {
+		p.title = "BOT 空间"
+		p.add("返回群聊", func() tea.Cmd { return m.switchRoom(m.g, false) })
+		if m.input.Value() == "" {
+			p.add("查看机器人指令 · 填入 /help", func() tea.Cmd { return m.insert("/help") })
+		}
+		if m.botManage {
+			p.add("BOT 成员与操作记录", m.botMembers)
+		}
+	}
 	if m.s != nil {
 		p.add("源站群聊 · 终端内打开   W", m.enterSite)
 	}
@@ -22,7 +32,9 @@ func (m *model) mainMenu() tea.Cmd {
 	}
 	p.add("搜索聊天记录   /", m.searchBox)
 	p.add("图片记录", func() tea.Cmd { return m.search("", true, 0) })
-	p.add("@我和回复我", func() tea.Cmd { return m.listGroup("mentions", "未读提及与回复", 0) })
+	if !m.bot {
+		p.add("@我和回复我", func() tea.Cmd { return m.listGroup("mentions", "未读提及与回复", 0) })
+	}
 	p.add("消息收藏   F", func() tea.Cmd { return m.savedList("") })
 	p.add("收藏的表情   S", m.stickerList)
 	p.add("插入表情", func() tea.Cmd { return m.emojiMenu(message{}) })
@@ -40,11 +52,16 @@ func (m *model) mainMenu() tea.Cmd {
 		return nil
 	})
 	p.add("群设置 · 置顶与通知", m.settings)
-	p.add("群活动 · 投票与接龙", m.activities)
-	p.add("红包记录 · 群红包袋", m.packets)
-	p.add("发红包", m.createPacket)
-	p.add("抽卡 · 奖池与记录", m.cards)
-	p.add("BOT 空间", func() tea.Cmd { return m.botSpace(0) })
+	if !m.bot {
+		p.add("群活动 · 投票与接龙", m.activities)
+		p.add("红包记录 · 群红包袋", m.packets)
+		p.add("发红包", m.createPacket)
+		p.add("抽卡 · 奖池与记录", m.cards)
+		p.add("猜词专区", m.guessMenu)
+	}
+	if !m.bot {
+		p.add("BOT 空间", func() tea.Cmd { return m.switchRoom(m.g, true) })
+	}
 	p.add("欢欢助手 · 填入聊天指令", func() tea.Cmd { m.input.CursorStart(); return m.insert("@@ ") })
 	p.add("更多源站功能 · 独立网页", m.webMenu)
 	p.add("水群榜", m.rankMenu)
@@ -90,7 +107,7 @@ func (m *model) search(q string, pics bool, before int) tea.Cmd {
 		}
 		return nil
 	}
-	if m.s == nil {
+	if m.s == nil || m.bot {
 		for _, x := range m.room().messages {
 			t := x.Body
 			if byUser {

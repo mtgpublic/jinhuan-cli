@@ -81,14 +81,14 @@ func (m *model) checkPastedPath() tea.Cmd {
 	if !imageSuffix.MatchString(strings.TrimRight(value, " \"'")) || m.room().file != nil || (!embeddedPath.MatchString(value) && !strings.Contains(value, "/")) {
 		return nil
 	}
-	group := m.g
+	group := m.roomKey()
 	return tea.Tick(100*time.Millisecond, func(time.Time) tea.Msg {
 		raw, _ := clipboard.ReadAll()
 		return pathCandidate{value, raw, group}
 	})
 }
 func (m *model) acceptCandidate(c pathCandidate) tea.Cmd {
-	if c.group != m.g || m.sending || m.pasting || m.pending || m.page != nil || m.menu || m.zoom || m.hidden || m.input.Value() != c.value {
+	if c.group != m.roomKey() || m.sending || m.pasting || m.pending || m.page != nil || m.menu || m.zoom || m.hidden || m.input.Value() != c.value {
 		return nil
 	}
 	raw := strings.TrimSpace(c.raw)

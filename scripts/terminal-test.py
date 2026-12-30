@@ -46,7 +46,7 @@ def click(x, y):
 def find(label):
     for _ in range(12):
         for i, row in sorted(rows.items()):
-            if label in row:
+            if label in row and (label != "确认发送" or i > 2):
                 return i
         read_screen(0.2)
     raise AssertionError("Missing " + label)
@@ -74,6 +74,27 @@ with tempfile.TemporaryDirectory() as config:
         find("消息流")
         send("g")
         choose("测试群", 48)
+        click(3, 38)
+        choose("BOT 空间")
+        find("返回群聊")
+        send("i终端机器人测试")
+        choose("[发送]", 110)
+        find("终端机器人测试")
+        click(4, 1)
+        find("消息流")
+        click(3, 38)
+        choose("猜词专区")
+        choose("出题 · 无奖励")
+        choose("相关度")
+        send("苹果")
+        click(4, 40)
+        send("水果")
+        click(4, 40)
+        choose("立即发起")
+        choose("确认发送")
+        find("追加线索")
+        send("q")
+        find("消息流")
         click(3, 38)
         choose("群活动")
         choose("发起投票")
@@ -103,7 +124,7 @@ with tempfile.TemporaryDirectory() as config:
         send("\x03")
         if proc.wait(timeout=3) != 0:
             raise AssertionError("CLI did not exit normally")
-        print("PTY poll and draw receipts OK")
+        print("PTY BOT, guess, poll and draw checks OK")
     finally:
         if proc.poll() is None:
             proc.kill()

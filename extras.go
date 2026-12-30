@@ -46,7 +46,7 @@ func (m *model) sendFile() tea.Cmd {
 			return m.report(errors.New("路径无效"))
 		}
 		return m.confirm("发送文件到当前群？ "+name, func() tea.Cmd {
-			s, g := m.s, m.g
+			s, g, bot := m.s, m.g, m.bot
 			var msg message
 			return m.work(func() error {
 				f, e := os.Open(path)
@@ -65,10 +65,10 @@ func (m *model) sendFile() tea.Cmd {
 				if len(b) == 0 || len(b) > 20<<20 {
 					return errors.New("文件为空或超过 20 MB")
 				}
-				msg, e = s.postFile(g, "", 0, b, name)
+				msg, e = s.postFile(g, "", 0, b, name, bot)
 				return e
 			}, func() tea.Cmd {
-				if !m.room().ahead {
+				if !m.room().ahead && (!msg.BotSpace || m.bot) {
 					m.room().merge([]message{msg})
 				}
 				m.finish("文件已发送")
@@ -97,20 +97,6 @@ func (m *model) toPost(id int) tea.Cmd {
 		})
 	}
 	return nil
-}
-func (m *model) botSpace(before int) tea.Cmd {
-	var h history
-	return m.request("GET", m.groupPath(fmt.Sprintf("bot-space?before=%d", before)), nil, &h, func() tea.Cmd {
-		p := m.show("BOT 空间")
-		for i := len(h.Items) - 1; i >= 0; i-- {
-			x := h.Items[i]
-			p.add(x.User.label()+"  "+x.Body, func() tea.Cmd { m.showText(x.User.label(), x.Body); return nil })
-		}
-		if h.More && len(h.Items) > 0 {
-			p.add("更早记录", func() tea.Cmd { return m.botSpace(h.Items[0].ID) })
-		}
-		return nil
-	})
 }
 func (m *model) webMenu() tea.Cmd {
 	p := m.show("源站功能 · 独立网页")

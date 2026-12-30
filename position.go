@@ -53,7 +53,7 @@ func (m *model) remember() {
 	}
 	r := m.room()
 	p.Last = m.g
-	if i := r.current(); i >= 0 {
+	if i := r.current(); !m.bot && i >= 0 {
 		p.Rooms[m.g] = position{r.messages[i].ID, m.scroll}
 	}
 	data, e := json.Marshal(p)

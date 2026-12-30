@@ -474,6 +474,9 @@ func (m *model) header() string {
 		badge = gold("遮罩")
 	}
 	title := " " + light("尽欢 CLI") + "  " + badge + line("  │  ") + sky("# "+simple(g.Name))
+	if m.bot {
+		title = sky(" [返回群聊] BOT 空间 · "+simple(g.Name)) + "  " + badge
+	}
 	if g.Members > 0 {
 		title += muted(fmt.Sprintf("  在线 %d/%d", g.Online, g.Members))
 	}

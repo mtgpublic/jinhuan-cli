@@ -71,7 +71,16 @@ func clickMessage(t *testing.T, m *model, kind string, id int) {
 	runCmd(t, m, clickAt(m, findButton(t, m, kind, id, 0)))
 }
 func TestGroupParticipation(t *testing.T) {
+
 	owner, peer := localParticipant(t, "testpeer"), localParticipant(t, "testuser")
+	t.Run("BotClicks", func(t *testing.T) { checkBot(t, owner, peer) })
+	t.Run("GuessClicks", func(t *testing.T) { checkGuess(t, owner, peer) })
+	for _, m := range []*model{owner, peer} {
+		m.bot = false
+		m.rooms = map[int]*room{}
+		m.input.Reset()
+		m.w, m.h = 78, 18
+	}
 	owner.activities()
 	choose(t, owner, "发起投票")
 	fieldClick(t, owner, "几点集合|上午|下午")
@@ -183,6 +192,7 @@ func TestPacketClicks(t *testing.T) {
 	clickMessage(t, peer, "packet", msgs[len(msgs)-1].ID)
 	choose(t, peer, "拆开红包")
 	panelContains(t, peer, "已拆开", "周末一起去看海")
+	t.Run("RewardClicks", func(t *testing.T) { checkReward(t, owner, peer) })
 }
 
 func TestCardClicks(t *testing.T) {

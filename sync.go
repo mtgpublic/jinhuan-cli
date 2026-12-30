@@ -22,7 +22,7 @@ func (m *model) syncGroups() tea.Cmd {
 	if time.Since(m.lastGroups) > 25*time.Second {
 		result.groups = []group{}
 	}
-	if time.Since(m.lastReceipt) > 3*time.Second {
+	if !m.bot && time.Since(m.lastReceipt) > 3*time.Second {
 		for _, id := range m.hits {
 			if id == 0 {
 				continue

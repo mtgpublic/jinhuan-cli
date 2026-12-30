@@ -97,7 +97,8 @@
   }, true)
   let picker
   function guard(e) {
-    const text = document.querySelector('.cm-compose .rich-input')?.textContent || ''
+    const el = e.target.closest('.bs-compose,.cm-compose')?.querySelector('.rich-input,.bs-input')
+    const text = el?.value || el?.textContent || ''
     if (/(?:[a-z]:[\\/]|file:\/\/|\\\\|^\s*["']?\/).+\.(?:png|jpe?g|gif|webp|bmp|heic|avif|tiff?|jfif|svg)\b/i.test(text)) {
       e.preventDefault()
       e.stopImmediatePropagation()
@@ -109,10 +110,10 @@
       e.preventDefault()
       picker = e.target
     }
-    if (e.target.closest('.cm-compose [title="发送"]')) guard(e)
+    if (e.target.closest('.cm-compose [title="发送"],.bs-compose [type=submit]')) guard(e)
   }, true)
   window.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && e.target.closest('.cm-compose')) guard(e)
+    if (e.key === 'Enter' && e.target.closest('.cm-compose,.bs-compose')) guard(e)
   }, true)
   window.jhState = () => {
     const favorite = window.jhFavorite || 0

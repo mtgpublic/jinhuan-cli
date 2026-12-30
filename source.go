@@ -414,7 +414,7 @@ func (m *model) sitePaste(text string, fromClipboard bool) tea.Cmd {
 		}
 		mime := http.DetectContentType(data)
 		script := fmt.Sprintf(`(()=>{if(location.origin!==%q)return false;
- const el=document.activeElement.closest('.cm-compose [contenteditable=true],.cm-compose textarea');
+ const el=document.activeElement.closest('.cm-compose [contenteditable=true],.cm-compose textarea,.bs-compose .bs-input');
  if(!el)return false;
  const dt=new DataTransfer(),type=%q;
  dt.items.add(new File([Uint8Array.from(atob(%q),c=>c.charCodeAt(0))],'image.'+type.split('/')[1],{type}));

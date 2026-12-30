@@ -46,6 +46,7 @@ type boost struct {
 	Mine           bool
 }
 type message struct {
+	BotSpace     bool `json:"bot_space"`
 	fixedCaption bool
 	Version      string
 	Reactions    []reaction
@@ -90,6 +91,7 @@ func safeImage(s string) bool {
 }
 
 type history struct {
+	CanManage      bool `json:"can_manage"`
 	MoreAfter      bool `json:"more_after"`
 	Items, Changed []message
 	More           bool
@@ -218,10 +220,10 @@ func (s *session) read(id, after int, since int64, before int) (h history, err e
 	return
 }
 func (s *session) post(g int, body string, reply int, file []byte) (message, error) {
-	return s.postFile(g, body, reply, file, "")
+	return s.postFile(g, body, reply, file, "", false)
 }
-func (s *session) postFile(g int, body string, reply int, file []byte, name string) (message, error) {
-	data := map[string]any{"body": body, "reply_to": reply, "command_id": rand.Text()}
+func (s *session) postFile(g int, body string, reply int, file []byte, name string, bot bool) (message, error) {
+	data := map[string]any{"body": body, "reply_to": reply, "command_id": rand.Text(), "bot_space": bot}
 	if len(file) > 0 {
 		var uploaded uploadResult
 		if e := s.call("upload", "/api/uploads", map[string]any{"file": file, "name": name, "nonce": rand.Text()}, &uploaded); e != nil {

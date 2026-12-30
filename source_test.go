@@ -188,6 +188,11 @@ func TestTerminalSite(t *testing.T) {
 		t.Fatal("missing image or body")
 	}
 	img := fmt.Sprintf("#msg-%d .cm-img", id)
+	time.Sleep(350 * time.Millisecond)
+	if eval("String(!!document.querySelector('.cm-fab-down:not([hidden]):not(.back)')?.getClientRects().length)") == "true" {
+		click(".cm-fab-down:not(.back)")
+	}
+	t.Log("message tail", eval("JSON.stringify(Array.from(document.querySelectorAll('[id^=msg-]')).slice(-5).map(x=>x.id))"))
 	button = tea.MouseButtonRight
 	click(img)
 	wait("document.querySelector('.cm-menu')")
@@ -241,6 +246,24 @@ func TestTerminalSite(t *testing.T) {
 		}
 		click(sel)
 		wait(fmt.Sprintf("document.querySelector(%q)", tool[1]))
+		if strings.Contains(tool[1], "cm-bot-open") {
+			click(".bs-input")
+			frame(m.siteKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("网页机器人贴图")}))
+			frame(m.siteKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(path), Paste: true}))
+			wait("document.querySelector('.bs-compose .tray:not([hidden])')")
+			click(".bs-compose [type=submit]")
+			wait("document.querySelector('.bs-input').value===''")
+			var h history
+			if e := c.s.call("GET", m.groupPath("bot-space"), nil, &h); e != nil || len(h.Items) == 0 {
+				t.Fatal(e)
+			}
+			sent := h.Items[len(h.Items)-1]
+			if sent.Body != "网页机器人贴图" || len(sent.pics()) != 1 || !sent.BotSpace {
+				t.Fatal(sent)
+			}
+			click(".bs-help")
+			wait("document.querySelector('.bs-input').value==='/help'")
+		}
 		frame(m.siteKey(tea.KeyMsg{Type: tea.KeyEsc}))
 	}
 }

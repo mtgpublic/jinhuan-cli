@@ -25,7 +25,7 @@ func (m *model) repeat(i int) tea.Cmd {
 		return nil
 	}
 	body := r.messages[i].Body
-	s, g, id := m.s, m.g, r.messages[len(r.messages)-1].ID+1
+	s, g, bot, id := m.s, m.g, m.bot, r.messages[len(r.messages)-1].ID+1
 	m.sending = true
 	m.status = "正在 +1…"
 	// Never interpret another user's text as a local command or attach the current draft.
@@ -33,7 +33,7 @@ func (m *model) repeat(i int) tea.Cmd {
 		msg := message{ID: id, Body: body, Mine: true, CanEdit: true, CanDelete: true, User: user{Name: "你", Username: "me"}, Created: time.Now().Unix()}
 		var err error
 		if s != nil {
-			msg, err = s.post(g, body, 0, nil)
+			msg, err = s.postFile(g, body, 0, nil, "", bot)
 		}
 		return posted{m: msg, err: err, repeated: true}
 	}
@@ -187,6 +187,9 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		return nil
 	}
 	if v.Button == tea.MouseButtonLeft {
+		if m.bot && v.Y == 0 && v.X < 12 {
+			return m.switchRoom(m.g, false)
+		}
 		if v.Y == 0 && v.X >= m.w-10 && !m.typing && !m.compact() {
 			m.help = true
 			return nil
@@ -290,11 +293,11 @@ func (m *model) fetchMembers() tea.Cmd {
 		return nil
 	}
 	r.fetching = true
-	s, g := m.s, m.g
+	s, g, key := m.s, m.g, m.roomKey()
 	return func() tea.Msg {
 		var data struct{ Members []user }
 		err := s.call("GET", fmt.Sprintf("/api/chat/groups/%d/members?view=mention", g), nil, &data)
-		return roster{g, data.Members, err}
+		return roster{key, data.Members, err}
 	}
 }
 func (m *model) query() (int, string, bool) {

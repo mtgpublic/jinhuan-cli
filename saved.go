@@ -222,6 +222,9 @@ func (m *model) savedList(cursor string) tea.Cmd {
 // Keep the server-side reference until the user confirms sending. The
 // service rechecks ownership and version when it copies the attachments.
 func (s *session) postSaved(g int, body string, reply int, source message) (message, error) {
+	return s.postSavedTo(g, body, reply, source, false)
+}
+func (s *session) postSavedTo(g int, body string, reply int, source message, bot bool) (message, error) {
 	if source.fixedCaption && body != strings.TrimSpace(source.Body) {
 		return message{}, fmt.Errorf("本站要求收藏附件使用原配文，草稿已保留。可单独预览图片后加入草稿")
 	}
@@ -242,7 +245,7 @@ func (s *session) postSaved(g int, body string, reply int, source message) (mess
 	if prepared.Favorite.ID != source.ID || prepared.Favorite.Version != source.Version || len(prepared.Media) == 0 {
 		return message{}, fmt.Errorf("来源消息已变化，请重新打开收藏")
 	}
-	payload := dict{"command_id": rand.Text(), "body": body, "reply_to": reply, "media": prepared.Media, "favorite": dict{"id": source.ID, "version": source.Version, "editedCaption": true}}
+	payload := dict{"bot_space": bot, "command_id": rand.Text(), "body": body, "reply_to": reply, "media": prepared.Media, "favorite": dict{"id": source.ID, "version": source.Version, "editedCaption": true}}
 	var out struct{ Message message }
 	err = s.call("POST", fmt.Sprintf("/api/chat/groups/%d/messages", g), payload, &out)
 	if err == nil && out.Message.ID == 0 {

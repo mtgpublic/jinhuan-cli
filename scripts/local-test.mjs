@@ -1,3 +1,4 @@
+import {randomBytes} from 'node:crypto'
 // Run against a built Jinhuan website checkout. No credentials or databases
 // from the checkout are used. Both the server and test users are disposable.
 import http from 'node:http'
@@ -25,8 +26,9 @@ const pepper='local-disposable-test-pepper-for-fixture'
 let server,db,proxy
 try {
  mkdirSync(join(root,'config'))
+ mkdirSync(join(root,'logs'))
  mkdirSync(join(root,'data/db'),{recursive:true})
- writeFileSync(join(root,'config/.env'),['PASSWORD_PEPPER='+pepper,'RATE_LIMIT=off','MAIN_ACTIVATION=off','ADMIN_USER_IDS=701',''].join('\n'))
+ writeFileSync(join(root,'config/.env'),['PASSWORD_PEPPER='+pepper,'RATE_LIMIT=off','MAIN_ACTIVATION=off','ADMIN_USER_IDS=701','LDC_ENCRYPTION_KEY='+randomBytes(32).toString('base64'),'AI_BASE_URL=https://guess-fixture.invalid/v1','AI_MODEL=fixture','AI_API_KEY=fixture',''].join('\n'))
  const {R2Bucket}=await import(pathToFileURL(join(site,'server/r2.mjs')))
  const bucket=new R2Bucket(join(root,'data/storage'))
  await bucket.put('community-skins/catalog.json', JSON.stringify({schemaVersion:1,source:'fixture',entries:[]}))
@@ -38,6 +40,7 @@ try {
  }
  db.exec("INSERT INTO chat_groups(id,name,created_at) VALUES(1,'匿名群',unixepoch()-900),(8,'测试群',unixepoch()-900)")
  db.exec("INSERT OR REPLACE INTO site_settings VALUES('auth.open','on',unixepoch())")
+ db.exec("INSERT OR REPLACE INTO site_settings VALUES('ai.enabled','on',unixepoch())")
  for(let id=701;id<=710;id++){
   db.prepare("INSERT INTO users(id,username,kind,trust_level,is_admin,created_at,updated_at) VALUES(?,?,'user',2,?,unixepoch()-900000,unixepoch())").run(id,'fixture-'+id,Number(id===701))
   db.prepare('INSERT INTO chat_members(group_id,user_id,joined_at) VALUES(8,?,unixepoch()-600),(1,?,unixepoch()-600)').run(id,id)
@@ -47,10 +50,11 @@ try {
    db.prepare('INSERT INTO coin52_wallets(user_id,balance,updated_at) VALUES(?,100000,unixepoch())').run(id)
   }
  }
+ db.exec("UPDATE users SET role='gadmin' WHERE id=703")
  for(const title of TITLE_COLLECTION.filter(x=>x.enabled&&!x.limited&&!x.newcomer&&!x.commemorative).slice(0,4)){
   db.prepare('INSERT INTO instant_card_pools(title,owner_id,created_at,updated_at) VALUES(?,701,unixepoch(),unixepoch())').run(title.id)
  }
- server=spawn(process.execPath,['server/main.mjs'],{cwd:site,env:{PATH:process.env.PATH,HOST:host,PORT:String(port),MEME_ROOT:root,CLIENT_DIR:join(site,'public'),DISABLE_CRON:'1',CHAT_REALTIME_GROUPS:'8'},stdio:['ignore','ignore','inherit']})
+ server=spawn(process.execPath,['--import',resolve('scripts/local-ai.mjs'),'server/main.mjs'],{cwd:site,env:{PATH:process.env.PATH,HOST:host,PORT:String(port),MEME_ROOT:root,CLIENT_DIR:join(site,'public'),DISABLE_CRON:'1',CHAT_REALTIME_GROUPS:'8'},stdio:['ignore','ignore','inherit']})
  for(let n=0;n<120;n++){
   if(server.exitCode!==null||n===119)throw Error('Local server startup failed')
   if(await fetch(origin+'/api/me').then(r=>r.ok).catch(()=>false))break

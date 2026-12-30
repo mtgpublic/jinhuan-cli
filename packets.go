@@ -10,6 +10,7 @@ import (
 )
 
 type packet struct {
+	LDC                                          *rewardView
 	Provider, Game, Mode, Prompt, Phrase, Secret string
 	Opened, Attempts                             int
 	Solved, Unavailable                          bool
@@ -115,6 +116,7 @@ func (m *model) packetRank() tea.Cmd {
 }
 func (m *model) createPacket() tea.Cmd {
 	p := m.show("发红包")
+	p.add("站内红包与限时抽奖", m.rewardComposer)
 	for _, mode := range [][2]string{{"fixed", "等额"}, {"random", "拼手气"}} {
 		p.add(mode[1]+" D币红包", func() tea.Cmd {
 			return m.ask("总额|份数|有效分钟|祝福（可省略）", "", func(raw string) tea.Cmd {
@@ -252,6 +254,12 @@ func (m *model) packetAction(id int, verb, suffix string, body dict, back *panel
 			for _, r := range c.Recipients {
 				p.add(fmt.Sprintf("%s  %d D币", r.label(), r.Amount), nil)
 			}
+		} else if d.LDC != nil {
+			if d.LDC.Mode == "guess" || d.LDC.Mode == "clues" {
+				m.page = back
+				return m.guessRoom(id)
+			}
+			m.rewardPanel(p, id, d.LDC)
 		} else if d.Provider != "native" || d.Game == "ldc" || d.Game == "free_guess" || d.Mode == "image" {
 			p.add("进入源站群聊查看与参与", m.enterSite)
 		} else if d.Solved {

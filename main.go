@@ -18,7 +18,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.7.0"
+const version = "0.8.0"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -36,6 +36,7 @@ type room struct {
 	since           int64
 }
 type model struct {
+	bot, botManage          bool
 	siteView                *siteScreen
 	siteGuide               bool
 	syncing                 bool
@@ -131,10 +132,10 @@ func (m *model) demo() {
 	}
 }
 func (m *model) room() *room {
-	if m.rooms[m.g] == nil {
-		m.rooms[m.g] = &room{}
+	if m.rooms[m.roomKey()] == nil {
+		m.rooms[m.roomKey()] = &room{}
 	}
-	return m.rooms[m.g]
+	return m.rooms[m.roomKey()]
 }
 func (r *room) current() int {
 	if r.selected != 0 {
@@ -179,6 +180,9 @@ func (m *model) refresh(before int) tea.Cmd {
 		return nil
 	}
 	m.loading = true
+	if m.bot {
+		return m.refreshBot(before)
+	}
 	r := m.room()
 	after, since := r.after, r.since
 	anchor, ahead := r.selected, r.ahead
@@ -290,12 +294,22 @@ func (m *model) images() tea.Cmd {
 func (m *model) change(i int) tea.Cmd {
 	m.menu = false
 	m.typing = false
-	if m.g == m.groups[i].ID {
+	return m.switchRoom(m.groups[i].ID, false)
+}
+func (m *model) switchRoom(g int, bot bool) tea.Cmd {
+	if m.sending || m.pasting || m.pending {
+		return nil
+	}
+	m.finish("")
+	m.typing, m.mention, m.dragging = false, false, false
+	m.down = target{}
+	m.contextID = 0
+	if m.g == g && m.bot == bot {
 		return nil
 	}
 	m.remember()
 	m.room().draft = m.input.Value()
-	m.g = m.groups[i].ID
+	m.g, m.bot, m.botManage = g, bot, false
 	m.input.SetValue(m.room().draft)
 	m.input.CursorEnd()
 	m.serial++
@@ -313,7 +327,11 @@ func (m *model) change(i int) tea.Cmd {
 		m.room().after = 0
 		m.room().since = 0
 		m.room().ahead = false
-		m.restore()
+		if !bot {
+			m.restore()
+		} else {
+			m.room().selected = 0
+		}
 	}
 	return tea.Batch(m.refresh(0), m.images())
 }
@@ -333,7 +351,7 @@ func (m *model) submit() tea.Cmd {
 	if text == "/quit" {
 		return tea.Quit
 	}
-	if text == "/help" {
+	if text == "/help" && !m.bot {
 		m.help = true
 		m.input.Reset()
 		return nil
@@ -357,7 +375,7 @@ func (m *model) submit() tea.Cmd {
 	}
 	m.sending = true
 	m.status = "发送中…"
-	s, g, r := m.s, m.g, m.room()
+	s, g, r, bot := m.s, m.g, m.room(), m.bot
 	reply := r.reply
 	id := 119450
 	if len(r.messages) > 0 {
@@ -377,10 +395,10 @@ func (m *model) submit() tea.Cmd {
 		}
 		if s != nil {
 			if draftFile != nil && draftFile.source != nil {
-				msg, e := s.postSaved(g, text, reply, *draftFile.source)
+				msg, e := s.postSavedTo(g, text, reply, *draftFile.source, bot)
 				return posted{m: msg, err: e}
 			}
-			msg, e := s.post(g, text, reply, file)
+			msg, e := s.postFile(g, text, reply, file, "", bot)
 			return posted{m: msg, err: e}
 		}
 		msg := message{ID: id, Body: text, Mine: true, CanEdit: true, CanDelete: true, User: user{Username: "me", Name: "你"}, Created: time.Now().Unix()}
@@ -482,6 +500,9 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = ""
 		}
 		r := m.room()
+		if m.bot && !v.older {
+			m.botManage = v.h.CanManage
+		}
 		r.merge(v.h.Items)
 		if !v.older {
 			r.ahead = v.h.MoreAfter
@@ -536,7 +557,9 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		if v.img != nil {
 			m.cache[v.m.Media[0].U] = &picture{img: v.img, info: v.info}
 		}
-		if !m.room().ahead {
+		if v.m.BotSpace && !m.bot {
+			m.status = "已发送到 BOT 空间"
+		} else if !m.room().ahead {
 			m.room().merge([]message{v.m})
 		}
 		if v.repeated {
@@ -550,7 +573,9 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		m.scroll = 0
 		m.index = 0
 		m.input.Reset()
-		m.status = ""
+		if !v.m.BotSpace || m.bot {
+			m.status = ""
+		}
 		return m, m.latest()
 	case roster:
 		r := m.rooms[v.group]
@@ -559,7 +584,7 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			if v.err == nil {
 				r.members = v.members
 				r.fetched = time.Now()
-			} else if v.group == m.g {
+			} else if v.group == m.roomKey() {
 				m.status = "成员列表加载失败，可手动输入 @用户名"
 			}
 		}
