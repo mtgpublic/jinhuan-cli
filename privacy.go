@@ -63,6 +63,9 @@ func (m *model) handleKey(k tea.KeyMsg) tea.Cmd {
 	return m.key(k)
 }
 func (m *model) toggleMask() tea.Cmd {
+	if !m.zoom {
+		m.stopPlayback()
+	}
 	m.masked = !m.masked
 	m.shown = map[target]bool{}
 	m.draftShown = nil

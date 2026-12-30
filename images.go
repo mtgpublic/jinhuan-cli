@@ -45,17 +45,18 @@ type picture struct {
 	rendered      []string
 }
 
-func (p *picture) lines(w, h int) []string {
+func (p *picture) lines(w, h int) []string { return p.scaledLines(w, h, 1) }
+func (p *picture) scaledLines(w, h int, factor float64) []string {
 	if p.img == nil {
 		return nil
 	}
-	if p.width == w && p.height == h {
-		return p.rendered
-	}
 	b := p.img.Bounds()
-	scale := min(float64(w)/float64(b.Dx()), float64(h*2)/float64(b.Dy()))
+	scale := factor * min(float64(w)/float64(b.Dx()), float64(h*2)/float64(b.Dy()))
 	cols := max(1, int(float64(b.Dx())*scale))
 	rows := max(1, int(float64(b.Dy())*scale+1)/2)
+	if p.width == cols && p.height == rows {
+		return p.rendered
+	}
 	thumb := imaging.Resize(p.img, cols*2, rows*2, imaging.Lanczos)
 	var lines []string
 	for y := 0; y < rows*2; y += 2 {
@@ -66,7 +67,7 @@ func (p *picture) lines(w, h int) []string {
 		}
 		lines = append(lines, line.String()+"\033[0m")
 	}
-	p.width, p.height, p.rendered = w, h, lines
+	p.width, p.height, p.rendered = cols, rows, lines
 	return lines
 }
 

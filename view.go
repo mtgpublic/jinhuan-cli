@@ -109,7 +109,9 @@ func (m *model) photo(pic media, w, h int) []string {
 	if pic.B != 0 {
 		return []string{muted("已模糊 · 请在网站查看")}
 	}
-	p := m.displayPicture(pic)
+	return m.pictureRows(m.displayPicture(pic), w, h, false)
+}
+func (m *model) pictureRows(p *picture, w, h int, half bool) []string {
 	if p == nil {
 		return []string{muted("图片 · 选中查看")}
 	}
@@ -120,7 +122,13 @@ func (m *model) photo(pic media, w, h int) []string {
 		return []string{muted("正在读取图片…")}
 	}
 	if m.cell.w > 0 && !m.blocks {
+		if half {
+			return m.reserveRaster(p.scaledRaster(w, h, m.cell, 0.5))
+		}
 		return m.reserve(p, w, h)
+	}
+	if half {
+		return p.scaledLines(w, h, 0.5)
 	}
 	return p.lines(w, h)
 }
@@ -260,18 +268,29 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 			lines = append(lines, "")
 		}
 		rows := []string{muted("[图片已遮罩 · 点击揭开]")}
-		if !m.covered(msg.ID, 0) {
-			first := pics[0]
-			first.B = 0
-			rows = m.photo(first, pw, ph)
-			if first.playURL() != "" {
-				label := "[播放" + first.kindLabel() + "]"
-				links[len(lines)] = []region{{image.Rect(5, 0, 5+ansi.StringWidth(label), 1), target{msg.ID, 0, "play"}}}
-				lines = append(lines, body+sky(label))
+		idx := 0
+		var playing *player
+		if p := m.player; p != nil && p.inline != nil && p.inline.id == msg.ID && p.inline.index < len(pics) && p.url == pics[p.inline.index].playURL() {
+			idx = p.inline.index
+			playing = p
+		}
+		action := "photo"
+		if !m.covered(msg.ID, idx) {
+			pic := pics[idx]
+			poster := m.cache[pic.U]
+			if playing != nil && playing.picture != nil {
+				poster = playing.picture
+			}
+			rows = m.pictureRows(poster, pw, ph, pic.playURL() == "")
+			if pic.playURL() != "" {
+				bar, buttons := inlineControls(msg.ID, idx, pic, playing, w)
+				links[len(lines)] = buttons
+				lines = append(lines, bar)
+				action = "inlineFrame"
 			}
 		}
 		for _, s := range rows {
-			links[len(lines)] = []region{{image.Rect(5, 0, 5+m.lineWidth(s), 1), target{msg.ID, 0, "photo"}}}
+			links[len(lines)] = []region{{image.Rect(5, 0, 5+m.lineWidth(s), 1), target{msg.ID, idx, action}}}
 			lines = append(lines, body+s)
 		}
 		if len(pics) > 1 {
@@ -279,11 +298,14 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 				row := body
 				for ; j < len(pics); j++ {
 					label := fmt.Sprintf("[%d] ", j+1)
+					if pics[j].video() {
+						label = fmt.Sprintf("[%d▶] ", j+1)
+					}
 					left := ansi.StringWidth(row)
-					if j > 0 && left > len(body) && left+len(label) >= w-1 {
+					if j > 0 && left > len(body) && left+ansi.StringWidth(label) >= w-1 {
 						break
 					}
-					links[len(lines)] = append(links[len(lines)], region{image.Rect(left, 0, left+len(label)-1, 1), target{msg.ID, j, "photo"}})
+					links[len(lines)] = append(links[len(lines)], region{image.Rect(left, 0, left+ansi.StringWidth(label)-1, 1), target{msg.ID, j, "photo"}})
 					row += sky(label)
 				}
 				lines = append(lines, row)
@@ -420,6 +442,9 @@ func (m *model) feedTop() int {
 func (m *model) View() string {
 	m.frames = nil
 	m.targets = nil
+	if m.player != nil && m.player.inline != nil {
+		defer m.stopInvisibleVideo()
+	}
 	w, h := m.w, m.h
 	if m.hidden {
 		m.hits = nil

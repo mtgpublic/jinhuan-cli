@@ -108,6 +108,7 @@ func (v media) playURL() string {
 }
 
 type player struct {
+	inline                                     *target
 	gif                                        *gifPlayer
 	generation                                 int
 	decoder                                    *clipDecoder
@@ -141,6 +142,11 @@ func (m *model) stopPlayback() {
 }
 func (m *model) currentPlaybackURL() string {
 	if !m.zoom {
+		if m.player != nil && m.player.inline != nil {
+			if pic, ok := m.inlineMedia(*m.player.inline); ok {
+				return pic.playURL()
+			}
+		}
 		return ""
 	}
 	i := m.photoMessage()
@@ -164,13 +170,7 @@ func (m *model) playControl(key string) tea.Cmd {
 		if key != "t" {
 			return nil
 		}
-		m.stopPlayback()
-		p = &player{url: url, muted: true}
-		if !m.room().messages[m.photoMessage()].pics()[m.index].animated() {
-			ctx, cancel := context.WithCancel(m.ctx)
-			p.decoder, p.cancel = newDecoder(ctx), cancel
-		}
-		m.player = p
+		return m.startPlayback(m.room().messages[m.photoMessage()].pics()[m.index], nil)
 	} else {
 		if p.decoder == nil && key != "t" {
 			return nil
@@ -224,6 +224,14 @@ func (m *model) sampleVideo() tea.Cmd {
 	w, h := min(960, max(80, (m.w-10)*max(2, m.cell.w))), min(640, max(60, (m.h-7)*max(2, m.cell.h)))
 	if m.blocks || m.cell.w == 0 {
 		w, h = min(640, max(80, m.w*3)), min(480, max(60, m.h*6))
+	}
+	if p.inline != nil {
+		cols, rows := m.previewBounds(m.w-4, m.h)
+		if m.cell.w > 0 && !m.blocks {
+			w, h = min(w, cols*m.cell.w), min(h, rows*m.cell.h)
+		} else {
+			w, h = cols*2, rows*2
+		}
 	}
 	return func() tea.Msg {
 		result := clipResult{p: p}
@@ -316,7 +324,7 @@ func (p *player) label() string {
 	return strings.Join([]string{state, timeLabel(p.time) + total}, "  ")
 }
 func (m *model) displayPicture(pic media) *picture {
-	if p := m.player; p != nil && p.url == pic.playURL() && p.picture != nil {
+	if p := m.player; p != nil && p.inline == nil && p.url == pic.playURL() && p.picture != nil {
 		return p.picture
 	}
 	return m.cache[pic.U]

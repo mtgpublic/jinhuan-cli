@@ -22,8 +22,11 @@ type raster struct {
 }
 
 func (p *picture) prepare(w, h int, cell cellSize) *raster {
+	return p.scaledRaster(w, h, cell, 1)
+}
+func (p *picture) scaledRaster(w, h int, cell cellSize, factor float64) *raster {
 	b := p.img.Bounds()
-	scale := min(1.0, float64(w*cell.w)/float64(b.Dx()), float64(h*cell.h)/float64(b.Dy()))
+	scale := factor * min(1.0, float64(w*cell.w)/float64(b.Dx()), float64(h*cell.h)/float64(b.Dy()))
 	width, height := max(1, int(float64(b.Dx())*scale)), max(1, int(float64(b.Dy())*scale))
 	if p.hd != nil && p.hd.pixels.Bounds().Size() == image.Pt(width, height) {
 		return p.hd
@@ -55,7 +58,9 @@ func (r *raster) encode(top, end int) string {
 // Layout uses row tokens until the viewport has been cropped and the sidebar added.
 // The final visible row paints the raster after all its rows have been cleared.
 func (m *model) reserve(p *picture, w, h int) []string {
-	r := p.prepare(w, h, m.cell)
+	return m.reserveRaster(p.prepare(w, h, m.cell))
+}
+func (m *model) reserveRaster(r *raster) []string {
 	index := len(m.frames)
 	m.frames = append(m.frames, r)
 	rows := make([]string, r.rows)

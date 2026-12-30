@@ -128,7 +128,7 @@ func TestSixel(t *testing.T) {
 	r := m.cache["/img/demo"].hd
 	data := strings.TrimSuffix(strings.TrimPrefix(r.encoded, "\x1bP0;1q"), "\x1b\\")
 	im, err := new(sixel.Decoder).Decode(strings.NewReader(data))
-	if err != nil || im.Bounds().Size() != image.Pt(337, 180) {
+	if err != nil || im.Bounds().Size() != image.Pt(168, 90) {
 		t.Fatal(err, im.Bounds())
 	}
 	m.key(letter("t"))

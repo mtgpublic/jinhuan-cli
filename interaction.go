@@ -264,16 +264,20 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 				return m.updatesMenu()
 			case "send":
 				return m.submit()
-			case "play":
-				cmd := m.openPhoto(clicked.id, clicked.index)
-				return tea.Batch(cmd, m.playControl("t"))
+			case "play", "inlineFrame", "inlineMute", "inlineStop", "inlineBack", "inlineForward":
+				return m.inlineControl(clicked)
+			case "inlineZoom":
+				return m.openPhoto(clicked.id, clicked.index)
 			case "photo":
 				if m.covered(clicked.id, clicked.index) {
 					cmd := m.reveal(clicked.id, clicked.index)
-					if clicked.index == 0 {
+					if _, ok := m.inlineMedia(clicked); ok || clicked.index == 0 {
 						return cmd
 					}
 					return tea.Batch(cmd, m.openPhoto(clicked.id, clicked.index))
+				}
+				if _, ok := m.inlineMedia(clicked); ok {
+					return m.inlineControl(clicked)
 				}
 				return m.openPhoto(clicked.id, clicked.index)
 			case "1", "r":
@@ -362,7 +366,7 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 	case tea.MouseButtonRight:
 		m.contextID = id
 		m.contextPic = 0
-		if hit := m.hit(v.X, v.Y); hit.action == "photo" {
+		if hit := m.hit(v.X, v.Y); hit.action == "photo" || hit.action == "inlineFrame" {
 			m.contextPic = hit.index
 		}
 	case tea.MouseButtonLeft:

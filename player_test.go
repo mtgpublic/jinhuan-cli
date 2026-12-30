@@ -121,9 +121,49 @@ func checkMovie(t *testing.T, a, b *model) {
 	runCmd(t, b, b.refresh(0))
 	b.room().selected = sent.ID
 	b.View()
-	runCmd(t, b, clickAt(b, findButton(t, b, "photo", sent.ID, 0)))
-	panelContains(t, b, "视频预览", "T 播放")
 	defer b.stopPlayback()
+	b.input.SetValue("保留视频草稿")
+	inlineClick := func(key string) {
+		t.Helper()
+		b.View()
+		cmd := clickAt(b, findButton(t, b, key, sent.ID, 0))
+		if cmd != nil {
+			b.Update(cmd())
+		}
+		frame := b.View()
+		if b.zoom || b.room().selected != sent.ID || b.input.Value() != "保留视频草稿" || !strings.Contains(frame, "视频配文") {
+			t.Fatal("left chat", frame)
+		}
+	}
+	inlineClick("inlineFrame")
+	if b.player == nil || !b.player.ready || b.player.picture == nil || !b.player.muted {
+		t.Fatal("inline start", b.status)
+	}
+	initial := b.player.time
+	time.Sleep(200 * time.Millisecond)
+	inlineClick("play")
+	if !b.player.paused || b.player.time <= initial {
+		t.Fatal("inline pause")
+	}
+	inlineClick("inlineMute")
+	if b.player.muted {
+		t.Fatal("inline unmute")
+	}
+	inlineClick("inlineForward")
+	if b.player.time < 1 {
+		t.Fatal("inline seek")
+	}
+	inlineClick("inlineBack")
+	if b.player.time > 0.2 {
+		t.Fatal("inline rewind")
+	}
+	inlineClick("inlineStop")
+	if b.player != nil {
+		t.Fatal("inline stop")
+	}
+	inlineClick("play")
+	runCmd(t, b, clickAt(b, findButton(t, b, "inlineZoom", sent.ID, 0)))
+	panelContains(t, b, "视频预览", "T 播放")
 	press := func(key string) {
 		t.Helper()
 		b.View()
@@ -192,4 +232,46 @@ func checkMovie(t *testing.T, a, b *model) {
 	}
 	runCmd(t, b, b.toggleMask())
 	t.Log("video and picture shared one message", sent.ID, fmt.Sprint(len(clip))+" bytes")
+}
+
+func TestInlineVideoVisibility(t *testing.T) {
+	for _, cell := range []cellSize{{}, {8, 16}} {
+		m := newModel(context.Background(), defaultSite, "demo")
+		m.cell = cell
+		m.s = &session{}
+		r := m.room()
+		pic := media{U: "/img/demo", V: "/img/clip", K: "v"}
+		r.messages = []message{{ID: 1, Media: []media{{U: "/img/moon"}, pic}}, {ID: 2, Media: []media{pic}}}
+		m.w, m.h = 110, 45
+		m.View()
+		cmd := clickAt(m, findButton(t, m, "photo", 1, 1))
+		if cmd == nil || m.zoom || m.player == nil || m.player.inline.index != 1 {
+			t.Fatal("second video")
+		}
+		p := m.player
+		p.ready = true
+		p.picture = m.cache["/img/morning"]
+		frame := m.View()
+		if strings.Count(frame, "[暂停]") != 1 || strings.Count(frame, "[播放视频]") != 1 {
+			t.Fatal("duplicate video", frame)
+		}
+		m.Update(tea.WindowSizeMsg{Width: 38, Height: 10})
+		m.View()
+		if m.player != nil {
+			t.Fatal("offscreen audio")
+		}
+		m.Update(clipResult{p: p, pic: m.cache["/img/morning"]})
+		if m.player != nil {
+			t.Fatal("stale frame")
+		}
+		m.View()
+		clickAt(m, findButton(t, m, "play", 2, 0))
+		if m.player == nil || m.zoom {
+			t.Fatal("play button")
+		}
+		m.toggleMask()
+		if m.player != nil || strings.Contains(m.View(), "[暂停]") {
+			t.Fatal("mask leak")
+		}
+	}
 }

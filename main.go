@@ -17,7 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.16.1"
+const version = "0.16.2"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -338,6 +338,7 @@ func (m *model) switchRoom(g int, bot bool) tea.Cmd {
 	if m.g == g && m.bot == bot {
 		return nil
 	}
+	m.stopPlayback()
 	m.remember()
 	m.room().draft = m.input.Value()
 	m.resizeAnchor = bodyLine{}
