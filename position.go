@@ -12,13 +12,13 @@ import (
 
 type position struct{ ID, Scroll int }
 type reading struct {
-	Pinned, Recent, EmojiOrder []string
-	EmojiHits                  map[string]emojiUsage
-	Mask                       bool
-	Last                       int
-	Rooms                      map[int]position
-	path                       string
-	saved                      string
+	Pinned, Recent, EmojiOrder, SavedEmoji []string
+	EmojiHits                              map[string]emojiUsage
+	Mask                                   bool
+	Last                                   int
+	Rooms                                  map[int]position
+	path                                   string
+	saved                                  string
 }
 
 func (m *model) openPositions() {

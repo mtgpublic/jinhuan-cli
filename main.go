@@ -18,7 +18,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.11.0"
+const version = "0.12.0"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -295,6 +295,10 @@ func (m *model) images() tea.Cmd {
 			break
 		}
 		if _, ok := m.cache[u]; !ok {
+			if img := m.packCache.data[u]; img != nil {
+				m.cache[u] = &picture{url: u, img: img}
+				continue
+			}
 			m.cache[u] = &picture{url: u}
 			m.active++
 			if platformKey.MatchString(u) {
@@ -453,6 +457,8 @@ func (m *model) submit() tea.Cmd {
 }
 func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := raw.(type) {
+	case packReady:
+		return m, m.packLoaded(v)
 	case stickerReady:
 		return m, m.gridReady(v)
 	case clipResult:
@@ -481,6 +487,11 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			m.input.Width = max(1, min(36, m.w-8))
 		}
 		m.input.SetCursor(m.input.Position())
+		for p := m.page; p != nil; p = p.back {
+			if p.pack != nil {
+				return m, m.packPage(p, p.pick)
+			}
+		}
 		if m.siteView != nil {
 			m.siteView.cols, m.siteView.rows = 0, 0
 			m.siteView.pickerDown = 0

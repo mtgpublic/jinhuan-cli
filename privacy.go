@@ -63,6 +63,12 @@ func (m *model) toggleMask() tea.Cmd {
 	}
 	for p := m.page; p != nil; p = p.back {
 		p.reveal = false
+		if g := p.pack; g != nil {
+			clear(g.revealed)
+			for i := range g.rows {
+				g.rows[i].sheet = picture{}
+			}
+		}
 	}
 	if m.masked {
 		m.status = "图片遮罩已开 · 点击单张揭开"

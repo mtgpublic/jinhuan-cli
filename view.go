@@ -158,24 +158,36 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 		links[len(lines)] = []region{{image.Rect(5, 0, w-3, 1), target{msg.ID, 0, "packet"}}}
 		lines = append(lines, body+gold(fit("[查看红包] "+simple(msg.packetTitle()), w-8)))
 	} else if msg.Body != "" {
-		for _, s := range strings.Split(ansi.Hardwrap(simple(msg.Body), w-8, true), "\n") {
-			lines = append(lines, body+light(s))
-		}
-	}
-	if m.s != nil {
-		for i, k := range msg.platformKeys() {
-			t := target{msg.ID, i, "sticker:" + k}
-			var rows []string
-			if m.masked && !m.shown[t] {
-				rows = []string{muted("[表情已遮罩 · 点击揭开]")}
-			} else if p := m.cache[k]; p != nil && p.img != nil {
-				rows = m.photo(media{U: k}, min(18, w-7), max(2, min(7, h/3)))
+		text := func(part string) {
+			if strings.TrimSpace(part) == "" {
+				return
 			}
-			for _, row := range rows {
-				links[len(lines)] = []region{{image.Rect(5, 0, 5+m.lineWidth(row), 1), t}}
-				lines = append(lines, body+row)
+			for _, s := range strings.Split(ansi.Hardwrap(simple(part), w-8, true), "\n") {
+				lines = append(lines, body+light(s))
 			}
 		}
+		start := 0
+		if m.s != nil {
+			for i, match := range stickerTags.FindAllStringSubmatchIndex(msg.Body, 3) {
+				k := msg.Body[match[2]:match[3]]
+				t := target{msg.ID, i, "sticker:" + k}
+				var rows []string
+				if m.masked && !m.shown[t] {
+					rows = []string{muted("[表情已遮罩 · 点击揭开]")}
+				} else if p := m.cache[k]; p != nil && p.img != nil {
+					rows = m.photo(media{U: k}, min(18, w-7), max(2, min(7, h/3)))
+				} else {
+					continue
+				}
+				text(msg.Body[start:match[0]])
+				start = match[1]
+				for _, row := range rows {
+					links[len(lines)] = []region{{image.Rect(5, 0, 5+m.lineWidth(row), 1), t}}
+					lines = append(lines, body+row)
+				}
+			}
+		}
+		text(msg.Body[start:])
 	}
 	if msg.System == "chat_poll" || msg.System == "chat_rollcall" {
 		label, kind := "[参与投票]", "polls"

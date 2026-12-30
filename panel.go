@@ -17,20 +17,23 @@ type option struct {
 	run   func() tea.Cmd
 }
 type panel struct {
-	grid      *stickerGrid
-	alternate func(int) tea.Cmd
-	editor    *editor
-	title     string
-	rows      []option
-	pick, top int
-	field     *textinput.Model
-	submit    func(string) tea.Cmd
-	back      *panel
-	info      string
-	image     *picture
-	reveal    bool
+	previewKey string
+	pack       *packGrid
+	grid       *stickerGrid
+	alternate  func(int) tea.Cmd
+	editor     *editor
+	title      string
+	rows       []option
+	pick, top  int
+	field      *textinput.Model
+	submit     func(string) tea.Cmd
+	back       *panel
+	info       string
+	image      *picture
+	reveal     bool
 }
 type menus struct {
+	packCache                packPictures
 	emojis                   *emojiCatalog
 	page                     *panel
 	pressedPanel             *panel
@@ -107,6 +110,9 @@ func (m *model) report(err error) tea.Cmd {
 }
 func (m *model) panelView() string {
 	p := m.page
+	if p.pack != nil {
+		return m.packView(p)
+	}
 	if p.grid != nil && !p.grid.list {
 		return m.gridView(p)
 	}
@@ -170,10 +176,12 @@ func (m *model) panelKey(k tea.KeyMsg) tea.Cmd {
 	p := m.page
 	key := k.String()
 	if key == "esc" {
-		m.page = p.back
-		return nil
+		return m.backPanel()
 	}
 	p.info = ""
+	if p.pack != nil {
+		return m.packKey(key)
+	}
 	if p.grid != nil {
 		return m.gridKey(key)
 	}
@@ -194,7 +202,7 @@ func (m *model) panelKey(k tea.KeyMsg) tea.Cmd {
 		p.reveal = false
 		return m.toggleMask()
 	case "q", "left":
-		m.page = p.back
+		return m.backPanel()
 	case "up", "k":
 		p.pick--
 	case "down", "j":
@@ -237,6 +245,9 @@ func (m *model) panelMouse(v tea.MouseMsg) tea.Cmd {
 		m.pressX, m.pressY, m.pressTop = v.X, v.Y, p.top
 		return nil
 	}
+	if p.pack != nil {
+		return m.packMouse(v)
+	}
 	if p.grid != nil {
 		return m.gridMouse(v)
 	}
@@ -260,8 +271,7 @@ func (m *model) panelMouse(v tea.MouseMsg) tea.Cmd {
 			return m.panelKey(tea.KeyMsg{Type: tea.KeyEnter})
 		}
 		if v.Y == 0 && v.X >= m.w-8 && v.X < m.w-2 {
-			m.page = p.back
-			return nil
+			return m.backPanel()
 		}
 		i := v.Y - 2 + p.top
 		if p.field == nil && v.Y >= 2 && i >= 0 && i < len(p.rows) && v.Y < m.h-2 && v.X < 2+ansi.StringWidth(simple(p.rows[i].label)) {
@@ -315,4 +325,12 @@ func (m *model) jump(id int) tea.Cmd {
 	r.ahead = false
 	r.selected = id
 	return m.refresh(0)
+}
+
+func (m *model) backPanel() tea.Cmd {
+	m.page = m.page.back
+	if p := m.page; p != nil && p.pack != nil {
+		return m.packPage(p, p.pick)
+	}
+	return nil
 }

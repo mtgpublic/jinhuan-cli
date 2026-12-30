@@ -144,46 +144,32 @@ func (s *session) loadEmoji() *emojiCatalog {
 	return c
 }
 func (m *model) emojiMenu(msg message) tea.Cmd {
+	return m.openEmoji(msg, true)
+}
+func (m *model) openEmoji(msg message, home bool) tea.Cmd {
 	if m.emojis == nil {
 		s := m.s
 		if s != nil {
 			var c *emojiCatalog
-			return m.work(func() error { c = s.loadEmoji(); return nil }, func() tea.Cmd { m.emojis = c; return m.emojiMenu(msg) })
+			return m.work(func() error { c = s.loadEmoji(); return nil }, func() tea.Cmd { m.emojis = c; return m.openEmoji(msg, home) })
 		}
 		m.emojis = s.loadEmoji()
 	}
 	c := m.emojis
-	p := m.show("表情 · 右键或 P 置顶")
-	p.add("搜索表情", func() tea.Cmd {
-		return m.ask("搜索表情 · 中文 / 英文 / 编号", "", func(q string) tea.Cmd {
-			var results []string
-			tokens := strings.Fields(strings.ToLower(strings.ReplaceAll(q, "️", "")))
-			seen := map[string]bool{}
-			for _, g := range c.Groups {
-				for _, k := range g.Items {
-					if seen[k] {
-						continue
-					}
-					text := strings.ToLower(strings.ReplaceAll(strings.Join([]string{k, c.Names[k], c.Words[k], g.Label}, " "), "️", ""))
-					if !slices.ContainsFunc(tokens, func(t string) bool { return !strings.Contains(text, t) }) {
-						results = append(results, k)
-						seen[k] = true
-					}
-				}
-			}
-			return m.emojiRows(msg, "搜索结果", results)
-		})
-	})
+	if home {
+		return m.showPack(msg, "常用", m.frequentEmoji())
+	}
+	p := m.show("表情分类 · 右键或 P 置顶")
+	p.add("搜索表情", func() tea.Cmd { return m.searchEmoji(msg) })
 	if msg.ID == 0 {
 		p.add("收藏的表情", m.stickerList)
 	}
 	p.add("常用", func() tea.Cmd {
-		keys := slices.DeleteFunc(m.book.ranked(time.Now().Unix()), func(k string) bool { return slices.Contains(m.book.Pinned, k) })
-		all := slices.Concat(m.book.Pinned, keys[:min(32, len(keys))], strings.Fields("⬆️ ⬇️ ⬅️ ➡️"), c.Groups[0].Items)
-		return m.emojiRows(msg, "常用", all)
+		return m.showPack(msg, "常用", m.frequentEmoji())
 	})
-	p.add("最近使用", func() tea.Cmd { return m.emojiRows(msg, "最近使用", m.book.Recent) })
-	p.add("已置顶", func() tea.Cmd { return m.emojiRows(msg, "已置顶", m.book.Pinned) })
+	p.add("我的表情", func() tea.Cmd { return m.showPack(msg, "我的表情", m.book.SavedEmoji) })
+	p.add("最近使用", func() tea.Cmd { return m.showPack(msg, "最近使用", m.book.Recent) })
+	p.add("已置顶", func() tea.Cmd { return m.showPack(msg, "已置顶", m.book.Pinned) })
 	groups := slices.Clone(c.Groups)
 	rank := func(k string) int {
 		i := slices.Index(m.book.EmojiOrder, k)
@@ -195,7 +181,7 @@ func (m *model) emojiMenu(msg message) tea.Cmd {
 	slices.SortStableFunc(groups, func(a, b emojiGroup) int { return rank(a.Label) - rank(b.Label) })
 	start := len(p.rows)
 	for _, g := range groups {
-		p.add(fmt.Sprintf("%s  ·  %d", g.Label, len(g.Items)), func() tea.Cmd { return m.emojiRows(msg, g.Label, g.Items) })
+		p.add(fmt.Sprintf("%s  ·  %d", g.Label, len(g.Items)), func() tea.Cmd { return m.showPack(msg, g.Label, g.Items) })
 	}
 	p.alternate = func(i int) tea.Cmd {
 		if i < start || i >= start+len(groups) {
@@ -205,83 +191,25 @@ func (m *model) emojiMenu(msg message) tea.Cmd {
 		m.book.EmojiOrder = append([]string{label}, slices.DeleteFunc(m.book.EmojiOrder, func(x string) bool { return x == label })...)
 		m.remember()
 		m.page = p.back
-		return m.emojiMenu(msg)
+		return m.openEmoji(msg, false)
 	}
 	if c.Partial {
-		p.add("重新加载缺失的表情包", func() tea.Cmd { m.emojis = nil; m.page = p.back; return m.emojiMenu(msg) })
+		p.add("重新加载缺失的表情包", func() tea.Cmd { m.emojis = nil; m.page = p.back; return m.openEmoji(msg, false) })
 		p.info = "部分资源未加载，可在列表末尾重试"
 	}
 	return nil
 }
-func (m *model) emojiRows(msg message, title string, items []string) tea.Cmd {
-	p := m.show(title + " · 右键或 P 置顶 / 取消")
-	var keys []string
-	seen := map[string]bool{}
-	for _, k := range items {
-		if seen[k] {
-			continue
-		}
-		seen[k] = true
-		keys = append(keys, k)
-		name := m.emojis.Names[k]
-		if fields := strings.Fields(m.emojis.Words[k]); name == "" && len(fields) > 0 {
-			name = fields[0]
-		}
-		label := emojiText(k) + "  " + name
-		if slices.Contains(m.book.Pinned, k) {
-			label += "  ★"
-		}
-		for _, r := range msg.Reactions {
-			if r.Emoji == k {
-				label += fmt.Sprintf("  %d", r.Count)
-				if r.Mine {
-					label += " ✓"
-				}
-			}
-		}
-		p.add(label, func() tea.Cmd {
-			pick := func() tea.Cmd {
-				if msg.ID != 0 {
-					return m.mutate(msg, "reactions", k)
-				}
-				m.usedEmoji(k)
-				return m.insert(emojiText(k))
-			}
-			if !platformKey.MatchString(k) {
-				return pick()
-			}
-			d := m.show(label)
-			action := "插入输入框"
-			if msg.ID != 0 {
-				action = "切换回应"
-			}
-			d.add(action, pick)
-			s, ext := m.s, m.stickerExt(k)
-			var pic picture
-			return m.work(func() error { pic = s.platformPicture(k, ext); return pic.err }, func() tea.Cmd { d.image = &pic; return nil })
-		})
-	}
-	p.alternate = func(i int) tea.Cmd {
-		k := keys[i]
-		b := &m.book
-		if j := slices.Index(b.Pinned, k); j >= 0 {
-			b.Pinned = slices.Delete(b.Pinned, j, j+1)
-		} else {
-			b.Pinned = append(b.Pinned, k)
-			b.Pinned = b.Pinned[max(0, len(b.Pinned)-40):]
-		}
-		m.remember()
-		m.page = p.back
-		if title == "已置顶" {
-			items = b.Pinned
-		}
-		m.emojiRows(msg, title, items)
-		m.page.pick = max(0, min(i, len(m.page.rows)-1))
-		return nil
-	}
-	return nil
+func (m *model) frequentEmoji() []string {
+	keys := slices.DeleteFunc(m.book.ranked(time.Now().Unix()), func(k string) bool { return slices.Contains(m.book.Pinned, k) })
+	return slices.Concat(m.book.Pinned, keys[:min(32, len(keys))], strings.Fields("⬆️ ⬇️ ⬅️ ➡️"), m.emojis.Groups[0].Items)
 }
-
+func (m *model) pickEmoji(msg message, k string) tea.Cmd {
+	if msg.ID != 0 {
+		return m.mutate(msg, "reactions", k)
+	}
+	m.usedEmoji(k)
+	return m.insert(emojiText(k))
+}
 func (m *model) shortReply(msg message) tea.Cmd {
 	initial := ""
 	for _, b := range msg.Boosts {
@@ -361,4 +289,26 @@ func (s *session) platformPicture(k, ext string) picture {
 		}
 	}
 	return p
+}
+
+func (m *model) searchEmoji(msg message) tea.Cmd {
+	c := m.emojis
+	return m.ask("搜索表情 · 中文 / 英文 / 编号", "", func(q string) tea.Cmd {
+		var results []string
+		tokens := strings.Fields(strings.ToLower(strings.ReplaceAll(q, "️", "")))
+		seen := map[string]bool{}
+		for _, g := range c.Groups {
+			for _, k := range g.Items {
+				if seen[k] {
+					continue
+				}
+				text := strings.ToLower(strings.ReplaceAll(strings.Join([]string{k, c.Names[k], c.Words[k], packName(k), g.Label}, " "), "️", ""))
+				if !slices.ContainsFunc(tokens, func(t string) bool { return !strings.Contains(text, t) }) {
+					results = append(results, k)
+					seen[k] = true
+				}
+			}
+		}
+		return m.showPack(msg, "搜索结果", results)
+	})
 }

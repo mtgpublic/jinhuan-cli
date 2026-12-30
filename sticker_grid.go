@@ -181,8 +181,7 @@ func (m *model) gridKey(k string) tea.Cmd {
 		cmd := m.toggleMask()
 		return tea.Batch(cmd, m.gridPage(i))
 	case "q":
-		m.page = p.back
-		return nil
+		return m.backPanel()
 	case "l":
 		g.list = !g.list
 		return m.gridPage(i)
@@ -244,8 +243,7 @@ func (m *model) gridMouse(v tea.MouseMsg) tea.Cmd {
 		return nil
 	}
 	if v.Y == 0 && v.X >= m.w-8 && v.X < m.w-2 && v.Button == tea.MouseButtonLeft {
-		m.page = p.back
-		return nil
+		return m.backPanel()
 	}
 	if !p.grid.list && v.Y == 1 && v.Button == tea.MouseButtonLeft {
 		for i, k := range []string{"a", "d", "l"} {

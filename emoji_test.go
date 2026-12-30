@@ -13,9 +13,10 @@ func checkEmoji(t *testing.T, a, b *model) {
 	if len(a.emojis.Groups) < 4 || len(a.emojis.Words) < 50 {
 		t.Fatalf("groups %d words %d", len(a.emojis.Groups), len(a.emojis.Words))
 	}
-	choose(t, a, "搜索表情")
+	testBuiltInPack(t, a)
+	packButton(t, a, "/")
 	fieldClick(t, a, "paiju:great")
-	choose(t, a, "[paiju:great]")
+	packPick(t, a, "paiju:great", tea.MouseButtonRight)
 	if a.page.image == nil {
 		t.Fatal("no sticker preview", a.page.info)
 	}
@@ -28,8 +29,11 @@ func checkEmoji(t *testing.T, a, b *model) {
 		t.Fatal(err)
 	}
 	a.room().merge([]message{msg})
+	a.input.Reset()
 	runCmd(t, a, a.images())
-	a.View()
+	if frame := a.View(); strings.Contains(frame, "[paiju:great]") || !strings.Contains(frame, "@fixture-702") {
+		t.Fatal("bad inline rendering")
+	}
 	runCmd(t, a, clickAt(a, findButton(t, a, "sticker:paiju:great", msg.ID, 0)))
 	if a.page == nil || a.page.image == nil {
 		t.Fatal("missing inline sticker preview")
@@ -39,9 +43,9 @@ func checkEmoji(t *testing.T, a, b *model) {
 	choose(t, a, "@ 已读情况")
 	panelContains(t, a, "fixture-702", "未读")
 	clickMessage(t, b, "emoji", msg.ID)
-	choose(t, b, "搜索表情")
+	packButton(t, b, "/")
 	fieldClick(t, b, "笑哭")
-	choose(t, b, "😂")
+	packPick(t, b, "😂", tea.MouseButtonLeft)
 	check := func(m *model, n int, mine bool) {
 		t.Helper()
 		got := m.room().messages[m.room().current()]
@@ -77,18 +81,21 @@ func checkEmoji(t *testing.T, a, b *model) {
 func TestEmojiTargets(t *testing.T) {
 	m := newModel(context.Background(), defaultSite, "demo")
 	m.emojiMenu(message{})
-	choose(t, m, "精选")
-	m.Update(tea.MouseMsg{Button: tea.MouseButtonRight, X: 3, Y: 2})
+	packButton(t, m, "tab:精选")
+	packPick(t, m, "❤️", tea.MouseButtonRight)
+	choose(t, m, "置顶到常用")
 	panelContains(t, m, "★")
-	choose(t, m, "❤️")
+	packPick(t, m, "❤️", tea.MouseButtonLeft)
 	if m.input.Value() != "❤️" || len(m.book.Recent) != 1 {
 		t.Fatal(m.input.Value())
 	}
 	m.typing = false
 	m.emojiMenu(message{})
+	packButton(t, m, "g")
 	choose(t, m, "已置顶")
-	m.Update(tea.MouseMsg{Button: tea.MouseButtonRight, X: 3, Y: 2})
-	if len(m.page.rows) > 0 {
+	packPick(t, m, "❤️", tea.MouseButtonRight)
+	choose(t, m, "取消置顶")
+	if len(m.page.pack.keys) != 0 {
 		t.Fatal(m.book)
 	}
 	m.page = nil
