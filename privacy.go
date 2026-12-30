@@ -52,6 +52,7 @@ func (m *model) handleKey(k tea.KeyMsg) tea.Cmd {
 		}
 		if k.Type == tea.KeyEsc && time.Since(at) <= escapeInterval {
 			m.stopPlayback()
+			m.stopBridge()
 			m.hidden = true
 			m.down = target{}
 			m.dragging = false

@@ -13,9 +13,10 @@ import (
 // Ship the notes with the binary so manual replacements and offline starts
 // show the changes for the running version, even if another release exists.
 var releaseNotes = []string{
-	"经典亮色只提亮昵称",
-	"两种配色的 @账号都保持灰色",
-	"输入 /theme 切换配色和消息位置",
+	"输入 /mcp 开启本机只读共享",
+	"助手可按需读取当前群已加载文字",
+	"无需导出，助手可能留存内容",
+	"切群、隐藏或退出时关闭共享",
 }
 
 // Only this release includes the retrospective. Future versions use releaseNotes alone.

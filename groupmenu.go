@@ -94,6 +94,9 @@ func (m *model) groupCommands(add func(string, string, func() tea.Cmd)) {
 	add("quote", "引用帖子", func() tea.Cmd {
 		return m.ask("请输入帖子编号", "", func(v string) tea.Cmd { return m.insert("No." + v + " ") })
 	})
+	if !m.bot {
+		add("mcp", "MCP · 本机只读共享", m.bridgeMenu)
+	}
 	add("export", "导出已加载消息", m.export)
 	add("title", "聊天标题 · 文字与图标   /title", m.titleMenu)
 	add("theme", "界面配色与消息位置   /theme", m.themeMenu)

@@ -663,6 +663,9 @@ func (m *model) header() string {
 	if !m.zoom {
 		type button struct{ label, action string }
 		var buttons []button
+		if m.bridge != nil {
+			buttons = append(buttons, button{"MCP", "mcp"})
+		}
 		if m.installed {
 			buttons = append(buttons, button{"更新成功·请重启", "updateClient"})
 		} else if m.installFailed {

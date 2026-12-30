@@ -17,7 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.17.6"
+const version = "0.17.7"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -38,6 +38,8 @@ type room struct {
 	since           int64
 }
 type model struct {
+	bridge            *chatBridge
+	sendUI            func(tea.Msg)
 	logo              titleRaster
 	slash             *slashPicker
 	terminalDark      bool
@@ -310,6 +312,7 @@ func (m *model) switchRoom(g int, bot bool) tea.Cmd {
 	if m.g == g && m.bot == bot {
 		return nil
 	}
+	m.stopBridge()
 	m.stopPlayback()
 	m.remember()
 	m.room().draft = m.input.Value()
@@ -450,6 +453,9 @@ func (m *model) submit() tea.Cmd {
 }
 func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := raw.(type) {
+	case chatRead:
+		m.readChat(v)
+		return m, nil
 	case releaseCheck:
 		if v.source != nil && v.source != route(m.ctx) {
 			return m, nil
@@ -563,6 +569,7 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 	case tick:
 		m.remember()
 		if m.s != nil && m.s.ctx.Err() != nil {
+			m.stopBridge()
 			m.status = "独立窗口已关闭，请退出后重新登录"
 			return m, nil
 		}
@@ -575,6 +582,7 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		if v.err != nil {
 			m.status = v.err.Error()
 			if errors.Is(v.err, errAccess) {
+				m.stopBridge()
 				if m.siteView != nil {
 					old := m.siteView
 					m.siteView = nil
@@ -1261,7 +1269,10 @@ func run() error {
 	m.cell, m.terminalDark = detectTerminal()
 	m.graphicsHint = needsGraphicsHint(m.cell, os.Getenv("JINHUAN_GRAPHICS"))
 	m.applyTheme()
-	_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(terminalOutput{os.Stdout}), tea.WithFilter(validWindow)).Run()
+	program := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(terminalOutput{os.Stdout}), tea.WithFilter(validWindow))
+	m.sendUI = program.Send
+	_, err = program.Run()
+	m.stopBridge()
 	m.stopPlayback()
 	if m.siteView != nil {
 		m.siteView.cancel()

@@ -133,6 +133,7 @@ func (m *model) enterSite() tea.Cmd {
 	}
 	m.finish("")
 	m.down = target{}
+	m.stopBridge()
 	m.siteView = m.s.newScreen()
 	return m.siteInput(m.s.siteStart(m.g, m.masked, m.siteGuide)...)
 }
