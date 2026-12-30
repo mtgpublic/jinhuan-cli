@@ -10,21 +10,22 @@ import (
 )
 
 var (
-	accent     = lipgloss.AdaptiveColor{Light: "#00665E", Dark: "#65E6C5"}
-	secondary  = lipgloss.AdaptiveColor{Light: "#505E70", Dark: "#8294A8"}
-	mint       = lipgloss.NewStyle().Foreground(accent).Bold(true).Render
-	sky        = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#205997", Dark: "#92BDFF"}).Bold(true).Render
-	muted      = lipgloss.NewStyle().Foreground(secondary).Render
-	line       = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#C2CDD5", Dark: "#344659"}).Render
-	authorGold = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#795B3C", Dark: "#C2A988"}).Render
-	authorBlue = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#3F6080", Dark: "#92AACA"}).Render
-	authorSelf = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#386B61", Dark: "#8AB6AB"}).Render
-	authorID   = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#676767", Dark: "#858585"}).Render
-	gold       = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#854B04", Dark: "#FFD098"}).Render
-	failure    = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#AB2737", Dark: "#FF929E"}).Render
-	bold       = lipgloss.NewStyle().Bold(true).Render
-	light      = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#1D2C3B", Dark: "#E3EBF4"}).Render
-	active     = lipgloss.NewStyle().
+	accent      = lipgloss.AdaptiveColor{Light: "#00665E", Dark: "#65E6C5"}
+	secondary   = lipgloss.AdaptiveColor{Light: "#505E70", Dark: "#8294A8"}
+	mint        = lipgloss.NewStyle().Foreground(accent).Bold(true).Render
+	sky         = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#205997", Dark: "#92BDFF"}).Bold(true).Render
+	muted       = lipgloss.NewStyle().Foreground(secondary).Render
+	line        = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#C2CDD5", Dark: "#344659"}).Render
+	classicGold = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#854B04", Dark: "#FFD098"}).Bold(true).Render
+	authorGold  = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#795B3C", Dark: "#C2A988"}).Render
+	authorBlue  = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#3F6080", Dark: "#92AACA"}).Render
+	authorSelf  = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#386B61", Dark: "#8AB6AB"}).Render
+	authorID    = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#676767", Dark: "#858585"}).Render
+	gold        = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#854B04", Dark: "#FFD098"}).Render
+	failure     = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#AB2737", Dark: "#FF929E"}).Render
+	bold        = lipgloss.NewStyle().Bold(true).Render
+	light       = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#1D2C3B", Dark: "#E3EBF4"}).Render
+	active      = lipgloss.NewStyle().
 			Background(lipgloss.AdaptiveColor{Light: "#CBEFE8", Dark: "#17433F"}).
 			Foreground(lipgloss.AdaptiveColor{Light: "#00453F", Dark: "#92F3D9"}).Bold(true).Render
 )
@@ -60,19 +61,53 @@ func (m *model) applyTheme() {
 	lipgloss.SetHasDarkBackground(dark)
 }
 
-func (m *model) themeMenu() tea.Cmd {
-	p := m.show("界面配色")
-	for _, option := range []struct{ key, label string }{{"", "跟随终端"}, {"dark", "深色背景"}, {"light", "浅色背景"}} {
-		if m.book.Theme == option.key {
-			p.pick = len(p.rows)
+func (m *model) authorLabel(name, handle string, mine, warm bool) string {
+	if m.book.ClassicColors {
+		style := sky
+		if mine {
+			style = mint
+		} else if warm {
+			style = classicGold
 		}
-		p.add(option.label, func() tea.Cmd {
-			m.book.Theme = option.key
-			m.applyTheme()
+		return style(name + handle)
+	}
+	style := authorBlue
+	if mine {
+		style = authorSelf
+	} else if warm {
+		style = authorGold
+	}
+	if handle == "" {
+		return style(name)
+	}
+	return style(name) + authorID(handle)
+}
+
+func (m *model) themeMenu() tea.Cmd {
+	p := m.show("界面配色与消息位置")
+	add := func(label string, selected bool, change func()) {
+		title := label
+		if selected {
+			title += "  ✓"
+		}
+		p.add(title, func() tea.Cmd {
+			change()
 			m.remember()
-			m.finish("配色已切换 · " + option.label)
+			m.finish("已切换 · " + label)
 			return tea.ClearScreen
 		})
 	}
+	for _, side := range []struct {
+		left  bool
+		label string
+	}{{false, "自己的消息靠右"}, {true, "自己的消息靠左"}} {
+		add(side.label, m.book.OwnLeft == side.left, func() { m.book.OwnLeft = side.left })
+	}
+	add("柔和配色 · 灰色账号", !m.book.ClassicColors, func() { m.book.ClassicColors = false })
+	add("经典亮色 · 蓝金加粗", m.book.ClassicColors, func() { m.book.ClassicColors = true })
+	for _, option := range []struct{ key, label string }{{"", "跟随终端"}, {"dark", "深色背景"}, {"light", "浅色背景"}} {
+		add(option.label, m.book.Theme == option.key, func() { m.book.Theme = option.key; m.applyTheme() })
+	}
+	p.info = "位置、配色和背景可分别选择"
 	return nil
 }

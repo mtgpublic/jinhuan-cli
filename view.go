@@ -175,11 +175,12 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 	// Align a whole paragraph as one unit so wrapped lines keep a stable
 	// left edge. Move text selection and mouse targets with their content.
 	width := w
-	if msg.Mine {
+	rightAligned := msg.Mine && !m.book.OwnLeft
+	if rightAligned {
 		width = min(w, w*3/4+8)
 	}
 	lines, links, textRows := m.messageLines(msg, width, h, selected)
-	if msg.Mine {
+	if rightAligned {
 		for start := 0; start < len(lines); {
 			if lines[start] == "" {
 				start++
@@ -247,17 +248,10 @@ func (m *model) messageLines(msg message, w, h int, selected bool) ([]string, ma
 		nameWidth = max(limit/2, limit-2-ansi.StringWidth(handle))
 	}
 	author := ansi.Truncate(name, nameWidth, "…")
-	switch {
-	case msg.Mine:
-		author = authorSelf(author)
-	case []rune(name)[0]%2 == 1:
-		author = authorGold(author)
-	default:
-		author = authorBlue(author)
-	}
 	if handle != "" {
-		author += authorID(" " + ansi.Truncate("@"+handle, limit-ansi.StringWidth(author)-1, "…"))
+		handle = " " + ansi.Truncate("@"+handle, limit-ansi.StringWidth(author)-1, "…")
 	}
+	author = m.authorLabel(author, handle, msg.Mine, []rune(name)[0]%2 == 1)
 	head := prefix + author + stamp
 	links[0] = []region{
 		{image.Rect(0, 0, left, 1), target{msg.ID, 0, "focus"}},

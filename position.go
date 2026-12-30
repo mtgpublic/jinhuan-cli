@@ -14,6 +14,7 @@ import (
 
 type position struct{ ID, Scroll int }
 type reading struct {
+	OwnLeft, ClassicColors                 bool
 	Title                                  titleSettings
 	Theme                                  string
 	aead                                   cipher.AEAD

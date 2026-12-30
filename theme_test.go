@@ -145,3 +145,73 @@ func TestFooterClickAndFocusedSend(t *testing.T) {
 		t.Fatal("send shifted history")
 	}
 }
+
+func TestOwnLeftAndClassicColors(t *testing.T) {
+	testLocalDir(t)
+	old := lipgloss.HasDarkBackground()
+	t.Cleanup(func() { lipgloss.SetHasDarkBackground(old) })
+	m := newModel(context.Background(), defaultSite, "demo")
+	m.s = &session{account: "appearance"}
+	m.openPositions()
+	m.w, m.h = 38, 42
+	m.input.SetValue("草稿")
+	m.openSlash("/theme")
+	m.slashKey(tea.KeyMsg{Type: tea.KeyEnter})
+	choose(t, m, "自己的消息靠左")
+	m.themeMenu()
+	choose(t, m, "经典亮色")
+	m.themeMenu()
+	choose(t, m, "浅色背景")
+	if !m.book.OwnLeft || !m.book.ClassicColors || m.book.Theme != "light" || m.input.Value() != "草稿" {
+		t.Fatal(m.View())
+	}
+	for _, w := range []int{38, 52, 100} {
+		m.w = w
+		m.View()
+		for _, id := range []int{119448, 119449} {
+			if findButton(t, m, "mention", id, 0).X != 2 {
+				t.Fatal(m.View())
+			}
+		}
+		y := len(m.bodyRows) - 1
+		l := m.bodyRows[y]
+		if l.left != ansi.StringWidth(bodyIndent) {
+			t.Fatal(l)
+		}
+		for i, action := range []tea.MouseAction{tea.MouseActionPress, tea.MouseActionMotion, tea.MouseActionRelease} {
+			m.mouse(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: action, X: l.left + []int{0, 7, 7}[i], Y: m.feedTop() + y})
+		}
+		if m.selection == nil || m.selection.text != "这张我想" {
+			t.Fatal(m.selection)
+		}
+		m.selection = nil
+	}
+	rightMessage(t, m, 119449)
+	if !strings.Contains(ansi.Strip(m.View()), "编辑消息") {
+		t.Fatal(m.View())
+	}
+	m.page = nil
+	m.cell = cellSize{8, 16}
+	m.room().messages[2].Mine = true
+	m.View()
+	clickAt(m, findButton(t, m, "photo", 119448, 1))
+	if !m.zoom || m.index != 1 {
+		t.Fatal("left album")
+	}
+	restored := newModel(context.Background(), defaultSite, "demo")
+	restored.s = &session{account: "appearance"}
+	restored.openPositions()
+	if !restored.book.ClassicColors || !restored.book.OwnLeft || restored.book.Theme != "light" {
+		t.Fatal("appearance not restored")
+	}
+	restored.themeMenu()
+	choose(t, restored, "自己的消息靠右")
+	if restored.book.OwnLeft || !restored.book.ClassicColors {
+		t.Fatal("alignment changed palette")
+	}
+	restored.themeMenu()
+	choose(t, restored, "柔和配色")
+	if restored.book.ClassicColors || restored.book.Theme != "light" {
+		t.Fatal("palette changed background")
+	}
+}

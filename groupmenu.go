@@ -96,7 +96,7 @@ func (m *model) groupCommands(add func(string, string, func() tea.Cmd)) {
 	})
 	add("export", "导出已加载消息", m.export)
 	add("title", "聊天标题 · 文字与图标   /title", m.titleMenu)
-	add("theme", "界面配色 · 跟随终端 / 深色 / 浅色", m.themeMenu)
+	add("theme", "界面配色与消息位置   /theme", m.themeMenu)
 	add("b", "切换图片遮罩   B", func() tea.Cmd { m.finish(""); return m.toggleMask() })
 	add("latest", "回到最新消息", func() tea.Cmd { m.finish(""); return m.latest() })
 	add("g", "切换群聊", func() tea.Cmd { m.finish(""); return m.key(tea.KeyMsg{Type: tea.KeyTab}) })
