@@ -35,15 +35,10 @@ func (m *model) messageMenu(msg message, index int) tea.Cmd {
 		return m.insert(fmt.Sprintf("[quote=\"%s, msg:%d\"]%.300s[/quote] ", name, id, body))
 	})
 	p.add("表情回应", func() tea.Cmd { return m.emojiMenu(msg) })
-	p.add("短句回应", func() tea.Cmd {
-		initial := ""
-		for _, b := range msg.Boosts {
-			if b.Mine {
-				initial = b.Text
-			}
-		}
-		return m.ask("短句回应 · 清空撤销", initial, func(v string) tea.Cmd { return m.mutate(msg, "boosts", strings.TrimSpace(v)) })
-	})
+	p.add("短句回应", func() tea.Cmd { return m.shortReply(msg) })
+	if strings.Contains(msg.Body, "@") && m.s != nil {
+		p.add("@ 已读情况", func() tea.Cmd { return m.readers(msg.ID) })
+	}
 	p.add("谁回应了", func() tea.Cmd { return m.related(msg, "reactions") })
 	p.add("查看回复", func() tea.Cmd { return m.related(msg, "replies") })
 	if msg.Reply != nil && msg.Reply.ID > 0 {
@@ -73,7 +68,7 @@ func (m *model) messageMenu(msg message, index int) tea.Cmd {
 			p.add("重新遮罩这张图", func() tea.Cmd { delete(m.shown, target{id, index, "photo"}); m.finish(""); return tea.ClearScreen })
 		}
 		p.add("查看"+pic.kindLabel(), func() tea.Cmd { m.finish(""); return m.openPhoto(id, index) })
-		if pic.B == 0 && pic.K != "v" {
+		if pic.B == 0 && pic.K != "v" && !pic.video() {
 			p.add(fmt.Sprintf("添加表情 · 第 %d 张", index+1), func() tea.Cmd { return m.addSticker(id, index, pic.U) })
 		}
 		if pic.B == 0 {
@@ -146,6 +141,9 @@ func (m *model) mutate(msg message, op, value string) tea.Cmd {
 			return m.report(fmt.Errorf("未收到消息回执"))
 		}
 		m.room().merge([]message{out.Message})
+		if op == "reactions" && slices.ContainsFunc(out.Message.Reactions, func(r reaction) bool { return r.Emoji == value && r.Mine }) {
+			m.usedEmoji(value)
+		}
 		return m.finish("已更新")
 	}
 	if m.s != nil {
@@ -159,34 +157,25 @@ func (m *model) mutate(msg message, op, value string) tea.Cmd {
 		if i < 0 {
 			msg.Reactions = append(msg.Reactions, reaction{value, 1, true})
 		} else {
-			msg.Reactions = slices.Delete(msg.Reactions, i, i+1)
+			r := &msg.Reactions[i]
+			if r.Mine {
+				r.Count--
+			} else {
+				r.Count++
+			}
+			r.Mine = !r.Mine
+			if r.Count == 0 {
+				msg.Reactions = slices.Delete(msg.Reactions, i, i+1)
+			}
 		}
 	case "boosts":
-		msg.Boosts = nil
+		msg.Boosts = slices.DeleteFunc(msg.Boosts, func(b boost) bool { return b.Mine })
 		if value != "" {
-			msg.Boosts = []boost{{"你", value, true}}
+			msg.Boosts = append(msg.Boosts, boost{"你", value, true})
 		}
 	}
 	out.Message = msg
 	return apply()
-}
-func (m *model) emojiMenu(msg message) tea.Cmd {
-	p := m.show("表情 · 再次回应可取消")
-	for _, emoji := range strings.Fields("❤️ 👍 😆 😮 👏 🎊 🤗 😳 🥲 🦃 😺 😂 🤣 😭 🔥 🤔 👀 🤝 😍 😅 😘 😎 🥳 🥰 😢 🙏 💯 🎉") {
-		mark := ""
-		for _, rx := range msg.Reactions {
-			if rx.Mine && rx.Emoji == emoji {
-				mark = " ✓"
-			}
-		}
-		p.add(emoji+mark, func() tea.Cmd {
-			if msg.ID == 0 {
-				return m.insert(emoji)
-			}
-			return m.mutate(msg, "reactions", emoji)
-		})
-	}
-	return nil
 }
 func (m *model) related(msg message, kind string) tea.Cmd {
 	type entry struct {

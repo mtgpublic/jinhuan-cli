@@ -17,6 +17,8 @@ type option struct {
 	run   func() tea.Cmd
 }
 type panel struct {
+	grid      *stickerGrid
+	alternate func(int) tea.Cmd
 	editor    *editor
 	title     string
 	rows      []option
@@ -29,6 +31,7 @@ type panel struct {
 	reveal    bool
 }
 type menus struct {
+	emojis                   *emojiCatalog
 	page                     *panel
 	pressedPanel             *panel
 	pressX, pressY, pressTop int
@@ -104,6 +107,9 @@ func (m *model) report(err error) tea.Cmd {
 }
 func (m *model) panelView() string {
 	p := m.page
+	if p.grid != nil && !p.grid.list {
+		return m.gridView(p)
+	}
 	if p.editor != nil {
 		p.editor.bounds = image.Rectangle{}
 	}
@@ -168,6 +174,9 @@ func (m *model) panelKey(k tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 	p.info = ""
+	if p.grid != nil {
+		return m.gridKey(key)
+	}
 	if p.field != nil {
 		if key == "enter" {
 			return p.submit(p.field.Value())
@@ -177,6 +186,10 @@ func (m *model) panelKey(k tea.KeyMsg) tea.Cmd {
 		return cmd
 	}
 	switch key {
+	case "p":
+		if p.alternate != nil && p.pick < len(p.rows) {
+			return p.alternate(p.pick)
+		}
 	case "b", "B":
 		p.reveal = false
 		return m.toggleMask()
@@ -224,7 +237,16 @@ func (m *model) panelMouse(v tea.MouseMsg) tea.Cmd {
 		m.pressX, m.pressY, m.pressTop = v.X, v.Y, p.top
 		return nil
 	}
+	if p.grid != nil {
+		return m.gridMouse(v)
+	}
 	switch v.Button {
+	case tea.MouseButtonRight:
+		i := v.Y - 2 + p.top
+		if p.alternate != nil && v.Y >= 2 && v.Y < m.h-2 && i < len(p.rows) && v.X < 2+ansi.StringWidth(simple(p.rows[i].label)) {
+			p.pick = i
+			return p.alternate(i)
+		}
 	case tea.MouseButtonWheelDown:
 		if p.field == nil {
 			return m.panelKey(tea.KeyMsg{Type: tea.KeyDown})

@@ -59,7 +59,14 @@ def exercise(mode, config):
             proc.send_signal(signal.SIGWINCH)
             time.sleep(0.1)
         read_until("[3/3]")
+        send(b"s", "已添加到表情包")
         click(34, 40, "消息流")
+        grid = send(b"s", "收藏的表情")
+        assert marker in grid
+        click(4, 4, "放入输入框")
+        send(b"q", "收藏的表情")
+        click(22, 2, "选择预览")
+        send(b"q", "消息流")
         send(b"m", "消息收藏")
         send(b"q", "消息流")
         assert b"\x1bP0;1q" not in send(b"b", "图片已遮罩")
@@ -91,7 +98,7 @@ def exercise(mode, config):
         assert "图片已遮罩".encode() in frame
         os.write(master, b"q")
         assert proc.wait(timeout=3) == 0
-        print(mode, "gallery, resize, masking, multi-paste, drag redaction and send passed", flush=True)
+        print(mode, "gallery, sticker grid, resize, masking, multi-paste, drag redaction and send passed", flush=True)
     finally:
         if proc.poll() is None:
             proc.kill()

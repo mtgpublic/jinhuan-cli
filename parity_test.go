@@ -190,11 +190,17 @@ func TestLocalMenus(t *testing.T) {
 	runCmd(t, m, m.stickerList())
 	choose(t, m, fmt.Sprintf("#%d ", msg.ID))
 	choose(t, m, "放入输入框")
+	runCmd(t, m, m.stickerList())
+	if m.page.grid == nil || m.page.grid.thumbs[0] == nil {
+		t.Fatal("thumbnail missing")
+	}
+	choose(t, m, fmt.Sprintf("#%d ", msg.ID))
+	choose(t, m, "放入输入框")
 	if m.room().file == nil {
 		t.Fatal("no sticker")
 	}
 	runCmd(t, m, m.submit())
-	if len(r.messages) != 3 || len(r.messages[2].pics()) != 1 {
+	if len(r.messages) != 3 || len(r.messages[2].pics()) != 2 {
 		t.Fatal("sticker not sent")
 	}
 	t.Log("favorites and stickers")

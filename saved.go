@@ -12,10 +12,10 @@ import (
 )
 
 type sticker struct {
-	ID          int `json:"message_id"`
-	Index       int
-	URL         string
-	Unavailable bool
+	ID                    int `json:"message_id"`
+	Index                 int
+	URL                   string
+	Unavailable, Animated bool
 }
 
 func (st sticker) path() string { return fmt.Sprintf("/api/chat/stickers/%d/%d", st.ID, st.Index) }
@@ -35,20 +35,15 @@ func (m *model) stickerList() tea.Cmd {
 		p := m.show("收藏的表情 · 选择预览")
 		for _, st := range out.Items {
 			label := fmt.Sprintf("#%d  第 %d 张", st.ID, st.Index+1)
+			if st.Animated {
+				label += " · GIF"
+			}
 			if st.Unavailable {
 				label += " · 已失效"
 			}
 			p.add(label, func() tea.Cmd {
 				detail := m.show(label)
-				detail.add("移除收藏", func() tea.Cmd {
-					return m.confirm("移除此表情？", func() tea.Cmd {
-						if m.s == nil {
-							m.stickers = slices.DeleteFunc(m.stickers, func(x sticker) bool { return x == st })
-							return m.finish("已移除")
-						}
-						return m.action("DELETE", st.path(), nil, "已移除")
-					})
-				})
+				detail.add("移除收藏", func() tea.Cmd { return m.removeSticker(st) })
 				if st.Unavailable {
 					return nil
 				}
@@ -60,6 +55,10 @@ func (m *model) stickerList() tea.Cmd {
 				}
 				return m.request("GET", st.path(), nil, &fresh, load)
 			})
+		}
+		if len(out.Items) > 0 {
+			p.grid = &stickerGrid{items: slices.Clone(out.Items)}
+			return m.gridPage(0)
 		}
 		return nil
 	}
@@ -97,9 +96,6 @@ func (m *model) loadSaved(p *panel, u string, stage bool) tea.Cmd {
 		p.image = &f.thumb
 		if stage {
 			p.add("放入输入框 · Enter 再发送", func() tea.Cmd {
-				if m.room().file != nil {
-					return m.report(fmt.Errorf("请先移除已有附件"))
-				}
 				m.finish("")
 				return m.finishPaste(pasteResult{file: f})
 			})

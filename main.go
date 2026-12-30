@@ -18,7 +18,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.9.0"
+const version = "0.10.0"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -251,6 +251,14 @@ func (m *model) images() tea.Cmd {
 		current = m.photoMessage()
 	}
 	for i := current; i >= 0 && i >= current-10; i-- {
+		if m.s != nil && !m.zoom {
+			for j, k := range r.messages[i].platformKeys() {
+				if !keep[k] && (!m.masked || m.shown[target{r.messages[i].ID, j, "sticker:" + k}]) {
+					keep[k] = true
+					urls = append(urls, k)
+				}
+			}
+		}
 		pics := r.messages[i].pics()
 		if len(pics) == 0 {
 			continue
@@ -289,7 +297,12 @@ func (m *model) images() tea.Cmd {
 		if _, ok := m.cache[u]; !ok {
 			m.cache[u] = &picture{url: u}
 			m.active++
-			cmds = append(cmds, loadPicture(m.s, u))
+			if platformKey.MatchString(u) {
+				s, ext := m.s, m.stickerExt(u)
+				cmds = append(cmds, func() tea.Msg { return s.platformPicture(u, ext) })
+			} else {
+				cmds = append(cmds, loadPicture(m.s, u))
+			}
 		}
 	}
 	return tea.Batch(cmds...)
@@ -440,6 +453,8 @@ func (m *model) submit() tea.Cmd {
 }
 func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := raw.(type) {
+	case stickerReady:
+		return m, m.gridReady(v)
 	case clipResult:
 		return m, m.videoReady(v)
 	case clipTick:
@@ -823,7 +838,7 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			return m.download(u, "")
 		case "s":
 			pic := pics[m.index]
-			if pic.B != 0 || pic.K == "v" {
+			if pic.B != 0 || pic.K == "v" || pic.video() {
 				m.status = "该图片无法添加表情"
 				return nil
 			}

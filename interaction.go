@@ -106,6 +106,46 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		m.down = target{}
 		m.dragging = false
 		if clicked.action != "" && clicked == m.hit(v.X, v.Y) && image.Pt(v.X, v.Y) == m.origin {
+			if k, ok := strings.CutPrefix(clicked.action, "sticker:"); ok {
+				if m.masked && !m.shown[clicked] {
+					if m.shown == nil {
+						m.shown = map[target]bool{}
+					}
+					m.shown[clicked] = true
+					return m.images()
+				}
+				if pic := m.cache[k]; pic != nil && pic.img != nil {
+					p := m.show(emojiText(k))
+					p.image = pic
+					p.reveal = true
+					p.add("插入输入框", func() tea.Cmd { m.usedEmoji(k); return m.insert(emojiText(k)) })
+					if m.masked {
+						p.add("重新遮罩", func() tea.Cmd { delete(m.shown, clicked); m.finish(""); return tea.ClearScreen })
+					}
+				}
+				return nil
+			}
+			if strings.HasPrefix(clicked.action, "rx:") || clicked.action == "emoji" || clicked.action == "boost" || clicked.action == "responders" {
+				for _, msg := range m.room().messages {
+					if msg.ID != clicked.id || msg.Deleted {
+						continue
+					}
+					switch clicked.action {
+					case "emoji":
+						return m.emojiMenu(msg)
+					case "boost":
+						return m.shortReply(msg)
+					case "responders":
+						return m.related(msg, "reactions")
+					}
+					for _, r := range msg.Reactions {
+						if "rx:"+r.Emoji == clicked.action {
+							return m.mutate(msg, "reactions", r.Emoji)
+						}
+					}
+				}
+				return nil
+			}
 			switch clicked.action {
 			case "packet":
 				return m.openPacket(clicked.id)
@@ -225,7 +265,10 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		return m.moveRows(-3)
 	case tea.MouseButtonRight:
 		m.contextID = id
-		m.contextPic = m.hit(v.X, v.Y).index
+		m.contextPic = 0
+		if hit := m.hit(v.X, v.Y); hit.action == "photo" {
+			m.contextPic = hit.index
+		}
 	case tea.MouseButtonLeft:
 		m.dragging = true
 		m.dragY = v.Y

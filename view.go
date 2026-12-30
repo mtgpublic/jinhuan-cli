@@ -131,7 +131,7 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 	left := ansi.StringWidth(prefix+meta) + 3
 	links[0] = []region{{image.Rect(left, 0, left+ansi.StringWidth(author), 1), target{msg.ID, 0, "mention"}}}
 	if !msg.Deleted {
-		for _, button := range []struct{ label, key string }{{"[回复]", "r"}, {"[+1]", "1"}} {
+		for _, button := range []struct{ label, key string }{{"[回复]", "r"}, {"[+1]", "1"}, {"[表情]", "emoji"}, {"[短句]", "boost"}} {
 			if button.key == "1" && strings.TrimSpace(msg.Body) == "" {
 				continue
 			}
@@ -160,6 +160,21 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 	} else if msg.Body != "" {
 		for _, s := range strings.Split(ansi.Hardwrap(simple(msg.Body), w-8, true), "\n") {
 			lines = append(lines, body+light(s))
+		}
+	}
+	if m.s != nil {
+		for i, k := range msg.platformKeys() {
+			t := target{msg.ID, i, "sticker:" + k}
+			var rows []string
+			if m.masked && !m.shown[t] {
+				rows = []string{muted("[表情已遮罩 · 点击揭开]")}
+			} else if p := m.cache[k]; p != nil && p.img != nil {
+				rows = m.photo(media{U: k}, min(18, w-7), max(2, min(7, h/3)))
+			}
+			for _, row := range rows {
+				links[len(lines)] = []region{{image.Rect(5, 0, 5+m.lineWidth(row), 1), t}}
+				lines = append(lines, body+row)
+			}
 		}
 	}
 	if msg.System == "chat_poll" || msg.System == "chat_rollcall" {
@@ -217,18 +232,37 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 		}
 	}
 	if len(msg.Reactions) > 0 {
-		var parts []string
+		row := body
+		chip := func(label, action string) {
+			label = ansi.Truncate(simple(label), max(1, w-7), "…")
+			x := ansi.StringWidth(row)
+			if x+ansi.StringWidth(label) > w-2 {
+				lines = append(lines, row)
+				row = body
+				x = 5
+			}
+			links[len(lines)] = append(links[len(lines)], region{image.Rect(x, 0, x+ansi.StringWidth(label), 1), target{msg.ID, 0, action}})
+			row += gold(label) + " "
+		}
 		for _, rx := range msg.Reactions {
 			mark := ""
 			if rx.Mine {
-				mark = "*"
+				mark = "✓ "
 			}
-			parts = append(parts, fmt.Sprintf("%s%s %d", mark, simple(rx.Emoji), rx.Count))
+			chip(fmt.Sprintf("[%s%s %d]", mark, rx.Emoji, rx.Count), "rx:"+rx.Emoji)
 		}
-		lines = append(lines, body+gold(strings.Join(parts, "  ")))
+		chip("[谁回应了]", "responders")
+		lines = append(lines, row)
 	}
 	for _, b := range msg.Boosts {
-		lines = append(lines, body+sky(simple(b.Username+" · "+b.Text)))
+		text := simple(b.Username + " · " + b.Text)
+		if b.Mine {
+			text = "[编辑] " + text
+		}
+		for _, line := range strings.Split(ansi.Hardwrap(text, max(1, w-7), true), "\n") {
+			links[len(lines)] = []region{{image.Rect(5, 0, 5+ansi.StringWidth(line), 1), target{msg.ID, 0, "boost"}}}
+			lines = append(lines, body+sky(line))
+		}
 	}
 	if msg.ReplyCount > 0 {
 		links[len(lines)] = []region{{image.Rect(5, 0, 18, 1), target{msg.ID, 0, "replies"}}}

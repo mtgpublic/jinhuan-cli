@@ -81,7 +81,7 @@ func TestGroupParticipation(t *testing.T) {
 	for _, scenario := range []struct {
 		name  string
 		check func(*testing.T, *model, *model)
-	}{{"BotClicks", checkBot}, {"GuessClicks", checkGuess}, {"VideoClicks", checkMovie}, {"RedactionClicks", checkRedaction}} {
+	}{{"EmojiClicks", checkEmoji}, {"BotClicks", checkBot}, {"GuessClicks", checkGuess}, {"VideoClicks", checkMovie}, {"RedactionClicks", checkRedaction}} {
 		t.Run(scenario.name, func(t *testing.T) { scenario.check(t, fresh(owner), fresh(peer)) })
 	}
 	owner.activities()
