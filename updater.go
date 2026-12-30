@@ -257,7 +257,7 @@ func autoEnabled() bool {
 	if e != nil {
 		return false
 	}
-	b, e := os.ReadFile(path)
+	b, e := readRecord(path, 64)
 	return e == nil && string(b) == "enabled"
 }
 func setAuto(on bool) error {
@@ -266,9 +266,12 @@ func setAuto(on bool) error {
 		return e
 	}
 	if !on {
+		if e := realDir(filepath.Dir(path)); e != nil {
+			return e
+		}
 		return os.Remove(path)
 	}
-	if e = os.MkdirAll(filepath.Dir(path), 0700); e != nil {
+	if e = privateDir(filepath.Dir(path)); e != nil {
 		return e
 	}
 	f, e := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)

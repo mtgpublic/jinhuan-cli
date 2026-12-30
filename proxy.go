@@ -25,7 +25,7 @@ var errProxyLocked = errors.New("无法读取代理，请按 7 重新设置")
 
 func parseProxy(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
-	if raw == "" || strings.ContainsAny(raw, "?#;\\,") {
+	if len(raw) > 1024 || raw == "" || strings.ContainsAny(raw, "?#;\\,") {
 		return "", errProxy
 	}
 	if !strings.Contains(raw, "://") {
@@ -59,7 +59,7 @@ func readProxy() string {
 	if e != nil {
 		return blockedMode
 	}
-	b, e := os.ReadFile(path)
+	b, e := readRecord(path, 4096)
 	if errors.Is(e, os.ErrNotExist) {
 		return ""
 	}
@@ -89,6 +89,11 @@ func persistProxy(value string) error {
 		return e
 	}
 	if value == "" {
+		if e := realDir(filepath.Dir(path)); errors.Is(e, os.ErrNotExist) {
+			return nil
+		} else if e != nil {
+			return e
+		}
 		e = os.Remove(path)
 		if errors.Is(e, os.ErrNotExist) {
 			return nil

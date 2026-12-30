@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/cipher"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -17,14 +16,14 @@ type reading struct {
 	OwnLeft, ClassicColors                 bool
 	Title                                  titleSettings
 	Theme                                  string
-	aead                                   cipher.AEAD
+	aead                                   *storageKey
 	Pinned, Recent, EmojiOrder, SavedEmoji []string
 	EmojiHits                              map[string]emojiUsage
 	Mask                                   bool
 	Last                                   int
 	Rooms                                  map[int]position
 	path                                   string
-	saved                                  string
+	saved                                  [32]byte
 }
 
 func (m *model) openPositions() {
@@ -42,7 +41,7 @@ func (m *model) openPositions() {
 	key := sha256.Sum256([]byte(m.site + "\x00" + m.s.account))
 	p := &m.book
 	path := filepath.Join(root, fmt.Sprintf("%x.json.enc", key[:16]))
-	if data, e := os.ReadFile(path); e == nil {
+	if data, e := readRecord(path, settingsLimit); e == nil {
 		raw, e := openFileData(a, path, data)
 		var restored reading
 		if e != nil || json.Unmarshal(raw, &restored) != nil {
@@ -86,11 +85,12 @@ func (m *model) remember() {
 		p.Rooms[m.g] = position{r.messages[i].ID, m.scroll}
 	}
 	data, e := json.Marshal(p)
-	if e != nil || string(data) == p.saved {
+	digest := sha256.Sum256(data)
+	if e != nil || digest == p.saved {
 		return
 	}
 	if saveSettings(p.aead, p.path, data) == nil {
-		p.saved = string(data)
+		p.saved = digest
 	}
 }
 

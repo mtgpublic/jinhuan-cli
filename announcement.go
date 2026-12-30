@@ -13,10 +13,10 @@ import (
 // Ship the notes with the binary so manual replacements and offline starts
 // show the changes for the running version, even if another release exists.
 var releaseNotes = []string{
-	"输入 /mcp 开启本机只读共享",
-	"助手可按需读取当前群已加载文字",
-	"无需导出，助手可能留存内容",
-	"切群、隐藏或退出时关闭共享",
+	"本机配置与缓存逐次派生加密密钥",
+	"兼容旧数据，写回时升级格式",
+	"加强文件类型和大小检查",
+	"外部看图临时文件定时清理",
 }
 
 // Only this release includes the retrospective. Future versions use releaseNotes alone.
@@ -102,14 +102,17 @@ func needsAnnouncement(mode string) bool {
 	if path == "" {
 		return false
 	}
-	b, e := os.ReadFile(path)
+	b, e := readRecord(path, 128)
 	return os.IsNotExist(e) || e == nil && newer("v"+version, strings.TrimSpace(string(b)))
 }
 
 func markAnnounced() error {
 	path := noticePath()
+	if path == "" {
+		return os.ErrInvalid
+	}
 	dir := filepath.Dir(path)
-	if e := os.MkdirAll(dir, 0700); e != nil {
+	if e := privateDir(dir); e != nil {
 		return e
 	}
 	f, e := os.CreateTemp(dir, ".reading-")

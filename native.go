@@ -282,8 +282,15 @@ func (s *session) viewNative(path string) error {
 	if e != nil {
 		return e
 	}
+	defer func() {
+		if e != nil {
+			_ = os.Remove(f.Name())
+		}
+	}()
 	_, e = f.Write(data)
-	f.Close()
+	if err := f.Close(); e == nil {
+		e = err
+	}
 	if e != nil {
 		return e
 	}
@@ -301,5 +308,7 @@ func (s *session) viewNative(path string) error {
 		return e
 	}
 	go cmd.Wait()
+	// The system viewer needs a real file. Limit its lifetime even for long sessions.
+	time.AfterFunc(10*time.Minute, func() { _ = os.Remove(f.Name()) })
 	return nil
 }

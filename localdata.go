@@ -2,15 +2,12 @@ package main
 
 import (
 	"bytes"
-	"crypto/cipher"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/zalando/go-keyring"
 	"image"
 	"image/png"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,6 +18,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/disintegration/imaging"
+	"github.com/zalando/go-keyring"
 )
 
 const cacheLimit = 128 << 20
@@ -28,7 +26,7 @@ const diskCacheLimit = 512 << 20
 const stickerFolder = "stickers-v1"
 
 type stickerDisk struct {
-	aead       cipher.AEAD
+	aead       *storageKey
 	mu         sync.Mutex
 	dir, scope string
 	stopped    bool
@@ -42,20 +40,19 @@ func (d *stickerDisk) read(key, ext string, age time.Duration) []byte {
 	if d == nil || d.aead == nil {
 		return nil
 	}
-	f, e := os.Open(d.path(key, ext))
+	path := d.path(key, ext)
+	if realDir(filepath.Dir(d.dir)) != nil {
+		return nil
+	}
+	info, e := os.Lstat(path)
+	if e != nil || time.Since(info.ModTime()) > age {
+		return nil
+	}
+	b, e := readRecord(path, (20<<20)+64)
 	if e != nil {
 		return nil
 	}
-	defer f.Close()
-	info, e := f.Stat()
-	if e != nil || !info.Mode().IsRegular() || info.Size() > (20<<20)+64 || time.Since(info.ModTime()) > age {
-		return nil
-	}
-	b, e := io.ReadAll(io.LimitReader(f, (20<<20)+64))
-	if e != nil {
-		return nil
-	}
-	plain, _ := openFileData(d.aead, d.path(key, ext), b)
+	plain, _ := openFileData(d.aead, path, b)
 	return plain
 }
 func (d *stickerDisk) write(key, ext string, b []byte) {
@@ -64,7 +61,7 @@ func (d *stickerDisk) write(key, ext string, b []byte) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.stopped || os.MkdirAll(d.dir, 0700) != nil {
+	if d.stopped || privateDir(filepath.Dir(d.dir)) != nil || privateDir(d.dir) != nil {
 		return
 	}
 	f, e := os.CreateTemp(d.dir, ".sticker-*")
@@ -72,7 +69,11 @@ func (d *stickerDisk) write(key, ext string, b []byte) {
 		return
 	}
 	defer os.Remove(f.Name())
-	b = sealFile(d.aead, d.path(key, ext), b)
+	b, e = sealFile(d.aead, d.path(key, ext), b)
+	if e != nil {
+		f.Close()
+		return
+	}
 	_, e = f.Write(b)
 	if f.Close() != nil || e != nil || os.Rename(f.Name(), d.path(key, ext)) != nil {
 		return
