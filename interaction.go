@@ -170,6 +170,7 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 				m.draftShown = m.room().file
 				return nil
 			case "latest":
+				m.status = ""
 				return m.latest()
 			case "more":
 				return m.mainMenu()

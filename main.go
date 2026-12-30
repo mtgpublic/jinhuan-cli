@@ -16,7 +16,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.12.1"
+const version = "0.12.2"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -622,26 +622,25 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		for u, p := range v.demoPics {
 			m.cache[u] = p
 		}
-		if v.m.BotSpace && !m.bot {
-			m.status = "已发送到 BOT 空间"
-		} else if !m.room().ahead {
-			m.room().merge([]message{v.m})
-		}
+		m.mergeSent(v.m)
 		if v.repeated {
 			m.status = "已 +1"
-			return m, m.latest()
+			return m, m.images()
 		}
-		m.room().selected = 0
 		m.room().reply = 0
 		m.room().file = nil
 		m.typing = false
-		m.scroll = 0
 		m.index = 0
 		m.input.Reset()
-		if !v.m.BotSpace || m.bot {
+		switch {
+		case v.m.BotSpace && !m.bot:
+			m.status = "已发送到 BOT 空间"
+		case m.readingHistory():
+			m.status = "已发送"
+		default:
 			m.status = ""
 		}
-		return m, m.latest()
+		return m, m.images()
 	case roster:
 		r := m.rooms[v.group]
 		if r != nil {
@@ -1012,7 +1011,10 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		if wasTyping {
 			return nil
 		}
-		r.reply = 0
+		if r.reply != 0 {
+			r.reply = 0
+			return nil
+		}
 		m.index = 0
 		return m.latest()
 	case "up", "down":

@@ -490,13 +490,15 @@ func (m *model) View() string {
 		divider = gold(padding + simple(m.status))
 	}
 	hasDraft := m.input.Value() != "" || r.file != nil
-	if r.ahead || m.scroll > 0 || r.selected != 0 && r.current() < len(r.messages)-1 {
-		x := w - 9
+	if m.readingHistory() {
+		const label = "[回到底部]"
+		width := ansi.StringWidth(label)
+		x := w - 3 - width
 		if hasDraft {
 			x -= 8
 		}
-		m.targets = append(m.targets, region{image.Rect(x, len(lines), x+6, len(lines)+1), target{action: "latest"}})
-		divider = fit(divider, x) + sky("[最新]")
+		m.targets = append(m.targets, region{image.Rect(x, len(lines), x+width, len(lines)+1), target{action: "latest"}})
+		divider = fit(divider, x) + active(label)
 	}
 	if hasDraft {
 		x := w - 9

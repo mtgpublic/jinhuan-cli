@@ -125,3 +125,87 @@ func TestRestoreHistory(t *testing.T) {
 		t.Fatal(b.input.Value())
 	}
 }
+
+func TestSendWhileReading(t *testing.T) {
+	m := newModel(context.Background(), defaultSite, "demo")
+	r := m.room()
+	m.View()
+	m.moveRows(7)
+	id, off := r.selected, m.scroll
+	if id == 0 || off == 0 {
+		t.Fatal("expected a partial message")
+	}
+	check := func() {
+		t.Helper()
+		if r.selected != id || m.scroll != off || !strings.Contains(m.View(), "[回到底部]") {
+			t.Fatal("lost position", r.selected, m.scroll)
+		}
+	}
+	m.input.SetValue("普通消息")
+	runCmd(t, m, m.submit())
+	check()
+	m.input.SetValue("保留草稿")
+	runCmd(t, m, m.repeat(r.current()))
+	check()
+	if m.input.Value() != "保留草稿" {
+		t.Fatal("repeat erased draft")
+	}
+	r.ahead = true
+	before := len(r.messages)
+	r.reply = id
+	r.file, _ = preparePaste(dusk)
+	runCmd(t, m, m.submit())
+	check()
+	if !r.ahead || len(r.messages) != before || r.file != nil || r.reply != 0 || m.input.Value() != "" {
+		t.Fatal("changed distant history or retained draft")
+	}
+}
+
+func TestLocalHistoryReply(t *testing.T) {
+	m, peer := localParticipant(t, "testuser"), localParticipant(t, "testpeer")
+	r := m.room()
+	post := func(text string) message {
+		t.Helper()
+		msg, err := peer.s.post(8, text, 0, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return msg
+	}
+	older := post("正在阅读的历史消息")
+	r.merge([]message{older, post("后续消息")})
+	m.View()
+	runCmd(t, m, m.moveRows(5))
+	if r.selected != older.ID {
+		t.Fatal("scroll", r.selected, m.scroll)
+	}
+	m.View()
+	runCmd(t, m, clickAt(m, findButton(t, m, "r", older.ID, 0)))
+	if r.reply != older.ID {
+		t.Fatal("no reply")
+	}
+	m.input.SetValue("爬楼中回复")
+	m.View()
+	send := clickAt(m, findButton(t, m, "send", 0, 0))
+	incoming := post("其他人发的新消息")
+	m.Update(update{serial: m.serial, read: true, h: history{Items: []message{incoming}}})
+	runCmd(t, m, send)
+	last := r.messages[len(r.messages)-1]
+	if last.Reply == nil || last.Reply.ID != older.ID || last.Body != "爬楼中回复" || r.selected != older.ID || m.scroll != 0 || r.reply != 0 {
+		t.Fatal("reply moved history", last, r.selected, m.scroll)
+	}
+	m.input.SetValue("爬楼中发消息")
+	runCmd(t, m, m.submit())
+	if r.selected != older.ID || !strings.Contains(m.View(), "[回到底部]") {
+		t.Fatal("message moved history")
+	}
+	runCmd(t, m, clickAt(m, findButton(t, m, "latest", 0, 0)))
+	if r.selected != 0 || !strings.Contains(m.View(), "爬楼中发消息") || strings.Contains(m.View(), "[回到底部]") {
+		t.Fatal("return to bottom", m.View())
+	}
+	m.input.SetValue("底部发消息")
+	runCmd(t, m, m.submit())
+	if r.selected != 0 || !strings.Contains(m.View(), "底部发消息") {
+		t.Fatal("lost live follow")
+	}
+}

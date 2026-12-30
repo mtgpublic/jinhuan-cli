@@ -68,11 +68,9 @@ func (m *model) sendFile() tea.Cmd {
 				msg, e = s.postFile(g, "", 0, b, name, bot)
 				return e
 			}, func() tea.Cmd {
-				if !m.room().ahead && (!msg.BotSpace || m.bot) {
-					m.room().merge([]message{msg})
-				}
+				m.mergeSent(msg)
 				m.finish("文件已发送")
-				return m.latest()
+				return m.images()
 			})
 		})
 	})

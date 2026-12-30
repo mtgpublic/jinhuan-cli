@@ -256,14 +256,20 @@ func TestLatestPreservesDraft(t *testing.T) {
 		m.Update(tea.WindowSizeMsg{Width: w, Height: 18})
 		m.room().selected = 119448
 		m.input.SetValue("未发送")
-		m.View()
+		m.room().reply = 119447
+		f, _ := preparePaste(dusk)
+		m.room().file = f
+		if !strings.Contains(m.View(), "[回到底部]") {
+			t.Fatal(w, m.View())
+		}
 		latest := findButton(t, m, "latest", 0, 0)
 		send := findButton(t, m, "send", 0, 0)
-		if latest.X+6 > send.X {
+		latest.X += ansi.StringWidth("[回到底部]") - 1
+		if latest.X >= send.X {
 			t.Fatal("overlapping buttons")
 		}
 		clickAt(m, latest)
-		if m.room().selected != 0 || m.input.Value() != "未发送" || m.sending {
+		if m.room().selected != 0 || m.input.Value() != "未发送" || m.sending || m.room().reply != 119447 || m.room().file != f {
 			t.Fatal("latest changed draft")
 		}
 	}

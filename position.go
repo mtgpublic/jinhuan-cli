@@ -77,6 +77,24 @@ func (m *model) remember() {
 	}
 }
 
+func (m *model) readingHistory() bool {
+	r := m.room()
+	return r.ahead || m.scroll > 0 || r.selected != 0 && r.current() < len(r.messages)-1
+}
+
+// Keep the reading anchor, even if the message arrived over the socket
+// before the send completed. Never splice a new message into a distant page.
+func (m *model) mergeSent(msg message) {
+	r := m.room()
+	if r.ahead || msg.BotSpace && !m.bot {
+		return
+	}
+	if !m.readingHistory() {
+		r.selected = 0
+	}
+	r.merge([]message{msg})
+}
+
 // While browsing a distant bookmark, page forward on demand. Jumping to
 // latest discards the historical window instead of joining disjoint ranges.
 func (m *model) latest() tea.Cmd {
