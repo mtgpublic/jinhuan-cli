@@ -45,7 +45,7 @@ func TestMessageFocus(t *testing.T) {
 	m := newModel(context.Background(), defaultSite, "demo")
 	m.w, m.h = 100, 40
 	frame := ansi.Strip(m.View())
-	if strings.Count(frame, "+1") != 1 {
+	if strings.Count(frame, "+1") != len(m.room().messages) {
 		t.Fatal(frame)
 	}
 	original := findButton(t, m, "focus", 119447, 0)

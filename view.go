@@ -5,6 +5,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"image"
 	"strings"
+	"time"
 )
 
 func fit(s string, w int) string {
@@ -116,7 +117,7 @@ func (m *model) pictureRows(p *picture, w, h int, half bool) []string {
 		return []string{muted("图片 · 选中查看")}
 	}
 	if p.err != nil {
-		return []string{gold(simple(p.err.Error())), muted("v 查看 · r 重试 · o 打开原图")}
+		return []string{gold(ansi.Truncate(simple(p.err.Error()), w, "…")), muted("v 查看 · r 重试 · o 打开原图")}
 	}
 	if p.img == nil {
 		return []string{muted("正在读取图片…")}
@@ -147,40 +148,80 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 		prefix = mint("› ")
 	}
 	left := 2
-	limit := min(44, w-16)
-	handle := simple(msg.User.Username)
-	if handle != "" && handle != name {
-		name = ansi.Truncate(name, max(5, limit-ansi.StringWidth(handle)-3), "…") + "  @" + handle
+	gap := "  "
+	if w < 58 {
+		gap = " "
 	}
-	author := ansi.Truncate(name, limit, "…")
+	stamp := ""
+	if msg.Created > 0 {
+		sent, now := time.Unix(msg.Created, 0).Local(), time.Now()
+		layout := "15:04"
+		if sent.Year() != now.Year() {
+			layout = "2006-01-02 15:04"
+		} else if sent.YearDay() != now.YearDay() {
+			layout = "01-02 15:04"
+		}
+		stamp = gap + muted(sent.Format(layout))
+	}
+	limit := w - left - 2 - 18 - 5*len(gap) - ansi.StringWidth(stamp)
+	stacked := limit < 13
+	if stacked {
+		limit = w - left - 2 - ansi.StringWidth(stamp)
+	}
+	limit = min(44, limit)
+	handle := simple(msg.User.Username)
+	if handle == name {
+		handle = ""
+	}
+	nameWidth := limit
+	if handle != "" {
+		nameWidth = max(limit/2, limit-2-ansi.StringWidth(handle))
+	}
+	author := ansi.Truncate(name, nameWidth, "…")
 	switch {
 	case msg.Mine:
-		author = mint(author)
+		author = authorSelf(author)
 	case []rune(name)[0]%2 == 1:
 		author = authorGold(author)
 	default:
-		author = sky(author)
+		author = authorBlue(author)
 	}
-	head := prefix + author
+	if handle != "" {
+		author += authorID(" " + ansi.Truncate("@"+handle, limit-ansi.StringWidth(author)-1, "…"))
+	}
+	head := prefix + author + stamp
 	links[0] = []region{
 		{image.Rect(0, 0, left, 1), target{msg.ID, 0, "focus"}},
 		{image.Rect(left, 0, left+ansi.StringWidth(author), 1), target{msg.ID, 0, "mention"}},
 	}
-	if selected && !msg.Deleted && m.page == nil && !m.menu {
-		for _, button := range []struct{ label, key string }{{"回复", "r"}, {"+1", "1"}, {"表情", "emoji"}, {"短句", "boost"}} {
+	lines := []string{head, ""}
+	if !msg.Deleted && m.page == nil && !m.menu && m.slash == nil {
+		row := 0
+		if stacked {
+			row, head = 1, " "
+		}
+		for _, button := range []struct{ label, key string }{{"+1", "1"}, {"回复", "r"}, {"表情", "emoji"}, {"短句", "boost"}, {"收藏", "favorite"}} {
+			if button.key == "favorite" {
+				if !msg.canFavorite() {
+					continue
+				}
+				if m.favoriteIDs[msg.ID] {
+					button.label = "已藏"
+				}
+			}
 			if button.key == "1" && strings.TrimSpace(msg.Body) == "" {
 				continue
 			}
-			x := ansi.StringWidth(head) + 2
+			x := ansi.StringWidth(head) + len(gap)
 			end := x + ansi.StringWidth(button.label)
 			if end >= w-1 {
 				break
 			}
-			links[0] = append(links[0], region{image.Rect(x, 0, end, 1), target{msg.ID, 0, button.key}})
-			head += "  " + muted(button.label)
+			links[row] = append(links[row], region{image.Rect(x, 0, end, 1), target{msg.ID, 0, button.key}})
+			head += gap + muted(button.label)
 		}
+		lines[row] = head
 	}
-	lines := []string{head, ""}
 	body := bodyIndent
 	if msg.Deleted {
 		return append(lines, body+muted("消息已撤回"), "", ""), links, nil
@@ -261,56 +302,11 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 			lines = append(lines, body+sky("文件  ")+simple(a.N))
 		}
 	}
-	pics := msg.pics()
-	if len(pics) > 0 {
-		pw, ph := m.previewBounds(w-4, h)
+	if pics := msg.pics(); len(pics) > 0 {
 		if msg.Body != "" {
 			lines = append(lines, "")
 		}
-		rows := []string{muted("[图片已遮罩 · 点击揭开]")}
-		idx := 0
-		var playing *player
-		if p := m.player; p != nil && p.inline != nil && p.inline.id == msg.ID && p.inline.index < len(pics) && p.url == pics[p.inline.index].playURL() {
-			idx = p.inline.index
-			playing = p
-		}
-		action := "photo"
-		if !m.covered(msg.ID, idx) {
-			pic := pics[idx]
-			poster := m.cache[pic.U]
-			if playing != nil && playing.picture != nil {
-				poster = playing.picture
-			}
-			rows = m.pictureRows(poster, pw, ph, pic.playURL() == "")
-			if pic.playURL() != "" {
-				bar, buttons := inlineControls(msg.ID, idx, pic, playing, w)
-				links[len(lines)] = buttons
-				lines = append(lines, bar)
-				action = "inlineFrame"
-			}
-		}
-		for _, s := range rows {
-			links[len(lines)] = []region{{image.Rect(5, 0, 5+m.lineWidth(s), 1), target{msg.ID, idx, action}}}
-			lines = append(lines, body+s)
-		}
-		if len(pics) > 1 {
-			for j := 0; j < len(pics); {
-				row := body
-				for ; j < len(pics); j++ {
-					label := fmt.Sprintf("[%d] ", j+1)
-					if pics[j].video() {
-						label = fmt.Sprintf("[%d▶] ", j+1)
-					}
-					left := ansi.StringWidth(row)
-					if j > 0 && left > len(body) && left+ansi.StringWidth(label) >= w-1 {
-						break
-					}
-					links[len(lines)] = append(links[len(lines)], region{image.Rect(left, 0, left+ansi.StringWidth(label)-1, 1), target{msg.ID, j, "photo"}})
-					row += sky(label)
-				}
-				lines = append(lines, row)
-			}
-		}
+		lines = m.mediaRows(msg.ID, pics, w, h, lines, links)
 	}
 	if len(msg.Reactions) > 0 {
 		row := body

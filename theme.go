@@ -16,7 +16,10 @@ var (
 	sky        = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#205997", Dark: "#92BDFF"}).Bold(true).Render
 	muted      = lipgloss.NewStyle().Foreground(secondary).Render
 	line       = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#C2CDD5", Dark: "#344659"}).Render
-	authorGold = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#854B04", Dark: "#FFD098"}).Bold(true).Render
+	authorGold = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#795B3C", Dark: "#C2A988"}).Render
+	authorBlue = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#3F6080", Dark: "#92AACA"}).Render
+	authorSelf = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#386B61", Dark: "#8AB6AB"}).Render
+	authorID   = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#676767", Dark: "#858585"}).Render
 	gold       = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#854B04", Dark: "#FFD098"}).Render
 	failure    = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#AB2737", Dark: "#FF929E"}).Render
 	bold       = lipgloss.NewStyle().Bold(true).Render

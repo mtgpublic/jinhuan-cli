@@ -18,7 +18,6 @@ func (m *model) messageMenu(msg message, index int) tea.Cmd {
 	}
 	p := m.show(fmt.Sprintf("#%d · %s", msg.ID, msg.User.label()))
 	id := msg.ID
-	path := msgPath(id)
 	for _, item := range []struct{ label, key string }{{"回复", "r"}, {"@ 发送者", "a"}, {"+1 复读", "1"}} {
 		if item.key == "1" && msg.Body == "" {
 			continue
@@ -47,15 +46,8 @@ func (m *model) messageMenu(msg message, index int) tea.Cmd {
 	if msg.hasPacket() {
 		p.add("查看红包", func() tea.Cmd { return m.openPacket(id) })
 	}
-	if msg.System == "" && !msg.hasPacket() {
-		p.add("收藏消息", func() tea.Cmd {
-			if m.s == nil {
-				m.favorites = slices.DeleteFunc(m.favorites, func(x message) bool { return x.ID == id })
-				m.favorites = append([]message{msg}, m.favorites...)
-				return m.finish("已收藏消息")
-			}
-			return m.action("POST", path+"/favorite", dict{}, "已收藏消息")
-		})
+	if msg.canFavorite() {
+		p.add("收藏消息", func() tea.Cmd { return m.favoriteMessage(msg) })
 	}
 	if msg.Body != "" {
 		p.add("复制文字", func() tea.Cmd { return m.copyText(msg.Body) })

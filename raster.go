@@ -65,44 +65,71 @@ func (m *model) reserveRaster(r *raster) []string {
 	m.frames = append(m.frames, r)
 	rows := make([]string, r.rows)
 	for i := range rows {
-		rows[i] = fmt.Sprintf("\x00%d/%d", index, i)
+		rows[i] = fmt.Sprintf("\x00%d/%d;", index, i)
 	}
 	return rows
 }
+
+// Resolve every visible strip independently. A row can contain several
+// images, plain text, or the cropped ends of images of different heights.
 func (m *model) paint(lines []string) {
-	for i := 0; i < len(lines); {
-		left, token, ok := strings.Cut(lines[i], "\x00")
-		var idx, offset int
-		if !ok {
-			i++
+	if len(m.frames) == 0 {
+		return
+	}
+	type strip struct{ first, last, offset, col int }
+	strips := make([]strip, len(m.frames))
+	for y, row := range lines {
+		if !strings.Contains(row, "\x00") {
 			continue
 		}
-		if _, err := fmt.Sscanf(token, "%d/%d", &idx, &offset); err != nil || idx < 0 || idx >= len(m.frames) {
-			lines[i] = left
-			i++
+		var out strings.Builder
+		col := 0
+		for {
+			before, rest, found := strings.Cut(row, "\x00")
+			out.WriteString(before)
+			if !found {
+				break
+			}
+			col += ansi.StringWidth(before)
+			token, tail, ok := strings.Cut(rest, ";")
+			if !ok {
+				break
+			}
+			row = tail
+			var idx, offset int
+			if _, err := fmt.Sscanf(token, "%d/%d", &idx, &offset); err != nil || idx < 0 || idx >= len(m.frames) {
+				continue
+			}
+			r := m.frames[idx]
+			if offset < 0 || offset >= r.rows {
+				continue
+			}
+			if m.zoom {
+				pad := max(0, (m.w-r.cols)/2)
+				out.WriteString(strings.Repeat(" ", pad))
+				col += pad
+			}
+			st := &strips[idx]
+			if st.last == 0 {
+				st.first, st.offset, st.col = y, offset, col
+			}
+			st.last = y + 1
+			out.WriteString(strings.Repeat(" ", r.cols))
+			fmt.Fprintf(&out, "\x1b[38;5;%dm\x1b[0m", offset%256)
+			col += r.cols
+		}
+		lines[y] = out.String()
+	}
+	for idx, st := range strips {
+		if st.last == 0 {
 			continue
 		}
 		r := m.frames[idx]
-		n := 1
-		for n < r.rows-offset && i+n < len(lines) && strings.HasSuffix(lines[i+n], fmt.Sprintf("\x00%d/%d", idx, offset+n)) {
-			n++
-		}
-		pad := 0
-		if m.zoom {
-			pad = max(0, (m.w-r.cols)/2)
-		}
-		col := ansi.StringWidth(left) + pad
-		for j := 0; j < n; j++ {
-			prefix, _, _ := strings.Cut(lines[i+j], "\x00")
-			// Keep reserved rows distinct during incremental redraws and scrolling.
-			lines[i+j] = prefix + strings.Repeat(" ", pad+r.cols) + fmt.Sprintf("\x1b[38;5;%dm\x1b[0m", (offset+j)%256)
-		}
-		payload := r.encode(offset*m.cell.h, min((offset+n)*m.cell.h, r.pixels.Bounds().Dy()))
-		lines[i+n-1] += fmt.Sprintf("\x1b7\x1b[%d;%dH%s\x1b8", i+1, col+1, payload)
-		i += n
+		end := min((st.offset+st.last-st.first)*m.cell.h, r.pixels.Bounds().Dy())
+		payload := r.encode(st.offset*m.cell.h, end)
+		lines[st.last-1] += fmt.Sprintf("\x1b7\x1b[%d;%dH%s\x1b8", st.first+1, st.col+1, payload)
 	}
 }
-
 func (m *model) previewBounds(w, h int) (int, int) {
 	switch m.size {
 	case 1:

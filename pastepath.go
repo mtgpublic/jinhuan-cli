@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"github.com/atotto/clipboard"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/atotto/clipboard"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -88,11 +88,29 @@ func (m *model) stagePath(raw string, replace bool) (tea.Cmd, bool) {
 }
 
 // Windows console hosts can deliver a paste one character at a time.
-// Wait for a complete suffix, then compare against the clipboard so typing
-// a path manually cannot trigger a file read while it is still being edited.
+// Wait for a complete suffix. A terminal can synthesize a file path from
+// CF_HDROP even when the clipboard has no text representation.
 type pathCandidate struct {
 	value, raw string
 	group      int
+}
+
+func mediaSuffix(value string) string {
+	v := strings.TrimRight(value, " \"'\t")
+	if !imageSuffix.MatchString(v) || strings.HasPrefix(strings.TrimSpace(v), "/img ") {
+		return ""
+	}
+	if loc := embeddedPath.FindStringIndex(v); loc != nil && loc[1] == len(v) {
+		start := loc[0]
+		if start > 0 && (v[start-1] == '"' || v[start-1] == '\'') {
+			start--
+		}
+		return value[start:]
+	}
+	if strings.HasPrefix(strings.TrimLeft(v, " \"'"), "/") {
+		return value
+	}
+	return ""
 }
 
 func (m *model) checkPastedPath() tea.Cmd {
@@ -102,7 +120,10 @@ func (m *model) checkPastedPath() tea.Cmd {
 	}
 	group := m.roomKey()
 	return tea.Tick(100*time.Millisecond, func(time.Time) tea.Msg {
-		raw, _ := clipboard.ReadAll()
+		raw := mediaSuffix(value)
+		if raw == "" {
+			raw, _ = clipboard.ReadAll()
+		}
 		return pathCandidate{value, raw, group}
 	})
 }
@@ -110,9 +131,12 @@ func (m *model) acceptCandidate(c pathCandidate) tea.Cmd {
 	if c.group != m.roomKey() || m.sending || m.pasting || m.pending || m.page != nil || m.menu || m.zoom || m.hidden || m.input.Value() != c.value {
 		return nil
 	}
-	raw := strings.TrimSpace(c.raw)
+	raw := c.raw
 	if raw == "" || !strings.HasSuffix(c.value, raw) {
-		return nil
+		raw = mediaSuffix(c.value)
+		if raw == "" {
+			return nil
+		}
 	}
 	if cmd, ok := m.stagePath(raw, false); ok {
 		if m.pasting {

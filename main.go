@@ -17,7 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.16.2"
+const version = "0.17.0"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -262,6 +262,10 @@ func (m *model) images() tea.Cmd {
 		current = m.photoMessage()
 	}
 	for i := current; i >= 0 && i >= current-10; i-- {
+		// Keep whole albums together, but bound the decoded thumbnail cache.
+		if i != current && (m.zoom || len(keep) >= 24) {
+			break
+		}
 		if m.s != nil && !m.zoom {
 			for j, k := range r.messages[i].platformKeys() {
 				if !keep[k] && (!m.masked || m.shown[target{r.messages[i].ID, j, "sticker:" + k}]) {
@@ -274,15 +278,11 @@ func (m *model) images() tea.Cmd {
 		if len(pics) == 0 {
 			continue
 		}
-		if m.zoom && i == current && m.index < len(pics) {
-			pics = pics[m.index : m.index+1]
-		} else {
-			pics = pics[:1]
-		}
-		for _, pic := range pics {
-			index := 0
+		for index, pic := range pics {
 			if m.zoom && i == current {
-				index = m.index
+				if index != m.index {
+					continue
+				}
 				if m.rawPhoto {
 					pic.U = pic.originalURL()
 				}
@@ -293,7 +293,7 @@ func (m *model) images() tea.Cmd {
 			}
 		}
 	}
-	if len(m.cache) > 20 && m.s != nil {
+	if len(m.cache) > 20 && m.s != nil && !m.zoom {
 		for u := range m.cache {
 			if !keep[u] {
 				delete(m.cache, u)
@@ -488,14 +488,19 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 	case updateDownload:
 		m.finishUpdate(v)
 		return m, nil
+	case favoriteIndex:
+		if m.s == v.session && m.favoriteIDs == nil {
+			m.favoriteIDs = v.ids
+		}
+		return m, nil
+	case stickerInventory:
+		return m, m.startPreload(v)
 	case packProgress:
 		if m.preload != v.job {
 			return m, nil
 		}
-		v.job.done++
-		if !v.ok {
-			v.job.failed++
-		}
+		v.job.done += v.done
+		v.job.failed += v.failed
 		return m, m.nextSticker()
 	case packReady:
 		return m, m.packLoaded(v)
@@ -574,7 +579,7 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		m.g = v.groups[0].ID
 		m.openPositions()
 		m.applyTheme()
-		return m, tea.Batch(m.refresh(0), later(time.Second))
+		return m, tea.Batch(m.refresh(0), later(time.Second), m.preloadStickers(), m.s.readFavoriteIndex)
 	case groupSync:
 		m.synced(v)
 	case tick:
@@ -1076,6 +1081,8 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		}
 	}
 	switch key {
+	case "alt+v":
+		return m.paste(false)
 	case "ctrl+v":
 		return m.paste(true)
 	case "ctrl+l":

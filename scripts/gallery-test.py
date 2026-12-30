@@ -114,6 +114,15 @@ def exercise(mode, config):
         path = os.path.abspath("assets/moon.png").encode()
         send(b"\x1b[200~" + path + b"\x1b[201~", "待发送图片")
         assert path not in send(b"\r", "写点什么")
+        # Console hosts may deliver a path in chunks with no matching clipboard text.
+        pixpin = os.path.join(config, "PixPin_2026-12-30_16-35-34.png")
+        with open(pixpin, "wb") as target, open(path, "rb") as original:
+            target.write(original.read())
+        for chunk in (b'"', os.fsencode(pixpin)[:-4], b'.p', b'ng"'):
+            os.write(master, chunk)
+            time.sleep(0.025)
+        read_until("待发送图片")
+        assert b"PixPin_" not in send(b"\r", "写点什么")
         second = os.path.abspath("assets/dusk.png").encode()
         album = b'"' + path + b'" "' + second + b'"'
         tray = send(b"\x1b[200~" + album + b"\x1b[201~", "待发送 2 个附件")

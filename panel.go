@@ -40,6 +40,7 @@ type menus struct {
 	pressedPanel             *panel
 	pressX, pressY, pressTop int
 	pending                  bool
+	favoriteIDs              map[int]bool
 	favorites                []message
 	stickers                 []sticker
 	contextPic               int

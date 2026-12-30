@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 )
 
 const cacheLimit = 128 << 20
+const diskCacheLimit = 512 << 20
 const stickerFolder = "stickers-v1"
 
 type stickerDisk struct {
@@ -101,7 +103,7 @@ func (d *stickerDisk) trim() {
 	}
 	slices.SortFunc(files, func(a, b os.FileInfo) int { return a.ModTime().Compare(b.ModTime()) })
 	for _, f := range files {
-		if size <= cacheLimit-(4<<20) && time.Since(f.ModTime()) < 30*24*time.Hour {
+		if size <= diskCacheLimit-(4<<20) && time.Since(f.ModTime()) < 30*24*time.Hour {
 			break
 		}
 		if os.Remove(filepath.Join(d.dir, f.Name())) == nil {
@@ -230,12 +232,13 @@ var tempCacheName = regexp.MustCompile(`^\.sticker-[0-9]+$`)
 
 // One background fetch at a time so the open page stays responsive.
 type packDownload struct {
+	automatic    bool
 	keys         []string
 	done, failed int
 }
 type packProgress struct {
-	job *packDownload
-	ok  bool
+	job          *packDownload
+	done, failed int
 }
 
 func (m *model) cachePack() tea.Cmd {
@@ -261,24 +264,122 @@ func (m *model) cachePack() tea.Cmd {
 }
 func (m *model) nextSticker() tea.Cmd {
 	job, s := m.preload, m.s
+	if s.ctx.Err() != nil {
+		m.preload = nil
+		return nil
+	}
 	if job.done == len(job.keys) {
 		m.preload = nil
 		result := fmt.Sprintf("已缓存 %d 张，失败 %d 张", job.done-job.failed, job.failed)
 		if m.page != nil && m.page.pack != nil {
 			m.page.info = result
-		} else {
+		} else if !job.automatic {
 			m.status = result
 		}
 		return nil
 	}
-	k := job.keys[job.done]
-	ext := m.stickerExt(k)
-	return func() tea.Msg {
-		if s.ctx.Err() != nil {
-			return packProgress{job, false}
+	// Batch disk hits to avoid redrawing the conversation for every item.
+	keys := job.keys[job.done:min(job.done+16, len(job.keys))]
+	exts := make([]string, len(keys))
+	for i, k := range keys {
+		exts[i] = m.stickerExt(k)
+		if url, saved := strings.CutPrefix(k, "saved:"); saved && !slices.ContainsFunc(m.stickers, func(st sticker) bool { return st.URL == url && !st.Unavailable }) {
+			exts[i] = "skip"
 		}
-		pic := s.platformPicture(k, ext)
-		_, e := os.Stat(s.disk.path(k, "png"))
-		return packProgress{job, pic.img != nil && e == nil}
 	}
+	return func() tea.Msg {
+		progress := packProgress{job: job}
+		for i, k := range keys {
+			if s.ctx.Err() != nil {
+				break
+			}
+			progress.done++
+			if exts[i] == "skip" {
+				continue
+			}
+			path := s.disk.path(k, "png")
+			if st, e := os.Stat(path); e == nil && st.Mode().IsRegular() && st.Size() > 0 && time.Since(st.ModTime()) < 30*24*time.Hour {
+				continue
+			}
+			var img image.Image
+			if url, saved := strings.CutPrefix(k, "saved:"); saved {
+				img = s.savedThumb(url)
+			} else {
+				img = s.platformPicture(k, exts[i]).img
+			}
+			if _, err := os.Stat(path); err != nil || img == nil {
+				progress.failed++
+			}
+			// A cache miss yields to navigation and the stop button.
+			break
+		}
+		return progress
+	}
+}
+
+type stickerInventory struct {
+	session    *session
+	catalog    *emojiCatalog
+	saved      []sticker
+	generation int
+	synced     bool
+}
+
+func (m *model) preloadStickers() tea.Cmd {
+	s, generation := m.s, m.stickerGeneration
+	if s == nil || s.disk == nil || m.memoryOnly {
+		return nil
+	}
+	return func() tea.Msg {
+		catalog := s.catalog(false)
+		var list struct{ Items []sticker }
+		err := s.call("GET", "/api/chat/stickers", nil, &list)
+		return stickerInventory{s, catalog, list.Items, generation, err == nil}
+	}
+}
+
+func (m *model) startPreload(v stickerInventory) tea.Cmd {
+	if m.s != v.session || m.memoryOnly || m.s.disk == nil || m.preload != nil {
+		return nil
+	}
+	if m.emojis == nil {
+		m.emojis = v.catalog
+	}
+	if v.synced && v.generation == m.stickerGeneration {
+		m.stickers = v.saved
+		m.s.disk.saveList(v.saved)
+	}
+	job := &packDownload{automatic: true}
+	seen := map[string]bool{}
+	add := func(k string) {
+		if !seen[k] {
+			seen[k] = true
+			job.keys = append(job.keys, k)
+		}
+	}
+	addPack := func(items []string) {
+		for _, k := range items {
+			if platformKey.MatchString(k) {
+				add(k)
+			}
+		}
+	}
+	addPack(m.book.Pinned)
+	addPack(m.book.Recent)
+	addPack(m.book.SavedEmoji)
+	if v.synced {
+		for _, st := range m.cachedStickers() {
+			if !st.Unavailable && safeImage(st.URL) {
+				add("saved:" + st.URL)
+			}
+		}
+	}
+	for _, group := range m.emojis.Groups {
+		addPack(group.Items)
+	}
+	if len(job.keys) == 0 {
+		return nil
+	}
+	m.preload = job
+	return m.nextSticker()
 }

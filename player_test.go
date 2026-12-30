@@ -244,7 +244,7 @@ func TestInlineVideoVisibility(t *testing.T) {
 		r.messages = []message{{ID: 1, Media: []media{{U: "/img/moon"}, pic}}, {ID: 2, Media: []media{pic}}}
 		m.w, m.h = 110, 45
 		m.View()
-		cmd := clickAt(m, findButton(t, m, "photo", 1, 1))
+		cmd := clickAt(m, findButton(t, m, "inlineFrame", 1, 1))
 		if cmd == nil || m.zoom || m.player == nil || m.player.inline.index != 1 {
 			t.Fatal("second video")
 		}

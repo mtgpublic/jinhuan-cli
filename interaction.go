@@ -270,16 +270,19 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 				return m.openPhoto(clicked.id, clicked.index)
 			case "photo":
 				if m.covered(clicked.id, clicked.index) {
-					cmd := m.reveal(clicked.id, clicked.index)
-					if _, ok := m.inlineMedia(clicked); ok || clicked.index == 0 {
-						return cmd
-					}
-					return tea.Batch(cmd, m.openPhoto(clicked.id, clicked.index))
+					return m.reveal(clicked.id, clicked.index)
 				}
 				if _, ok := m.inlineMedia(clicked); ok {
 					return m.inlineControl(clicked)
 				}
 				return m.openPhoto(clicked.id, clicked.index)
+			case "favorite":
+				if msg, ok := m.room().replySource(clicked.id); ok {
+					if m.favoriteIDs[msg.ID] {
+						return m.savedList("")
+					}
+					return m.favoriteMessage(msg)
+				}
 			case "1", "r":
 				m.contextID = clicked.id
 				return m.contextKey(clicked.action)

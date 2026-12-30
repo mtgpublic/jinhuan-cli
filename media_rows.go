@@ -1,0 +1,64 @@
+package main
+
+import (
+	"image"
+	"strings"
+)
+
+// Place each thumbnail at its natural cell width. Video controls stay next
+// to their own frame and split the strip without reordering attachments.
+func (m *model) mediaRows(id int, pics []media, w, h int, lines []string, links map[int][]region) []string {
+	pw, ph := m.previewBounds(w-4, h)
+	left := len(bodyIndent)
+	x, top := left, len(lines)
+	for idx, pic := range pics {
+		covered := m.covered(id, idx)
+		video := !covered && pic.playURL() != ""
+		var playing *player
+		poster := m.cache[pic.U]
+		if p := m.player; p != nil && p.inline != nil && p.inline.id == id && p.inline.index == idx && p.url == pic.playURL() {
+			playing = p
+			if p.picture != nil {
+				poster = p.picture
+			}
+		}
+		action := "photo"
+		if video {
+			bar, buttons := inlineControls(id, idx, pic, playing, w)
+			links[len(lines)] = buttons
+			lines = append(lines, bar)
+			x, top = left, len(lines)
+			action = "inlineFrame"
+		}
+		rows := []string{muted("[图片已遮罩 · 点击揭开]")}
+		if !covered {
+			rows = m.pictureRows(poster, pw, ph, !video)
+		}
+		width := 0
+		for _, row := range rows {
+			width = max(width, m.lineWidth(row))
+		}
+		if x > left && x+width > w-2 {
+			lines = append(lines, "")
+			top, x = len(lines), left
+		}
+		for j, row := range rows {
+			y := top + j
+			if y == len(lines) {
+				lines = append(lines, "")
+			}
+			end := 0
+			if prev := links[y]; len(prev) > 0 {
+				end = prev[len(prev)-1].Max.X
+			}
+			lines[y] += strings.Repeat(" ", max(0, x-end)) + row
+			right := x + m.lineWidth(row)
+			links[y] = append(links[y], region{image.Rect(x, 0, right, 1), target{id, idx, action}})
+		}
+		x += width + 2
+		if video {
+			x, top = left, len(lines)
+		}
+	}
+	return lines
+}

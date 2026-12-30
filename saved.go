@@ -6,6 +6,7 @@ import (
 	"fmt"
 	tea "github.com/charmbracelet/bubbletea"
 	"image/png"
+	"net/url"
 	"slices"
 	"strings"
 	"unicode/utf16"
@@ -116,6 +117,57 @@ func (m *model) loadSaved(p *panel, u string, stage bool) tea.Cmd {
 		return nil
 	})
 }
+
+// Only keep IDs in memory. An explicit list read or a local change takes
+// precedence over an older response from the initial background sync.
+type favoriteIndex struct {
+	session *session
+	ids     map[int]bool
+}
+
+func (s *session) readFavoriteIndex() tea.Msg {
+	result := favoriteIndex{s, map[int]bool{}}
+	cursor := ""
+	for range 5 {
+		var page struct {
+			Items []struct{ ID int }
+			Next  string
+		}
+		if s.call("GET", "/api/chat/favorites?before="+url.QueryEscape(cursor), nil, &page) != nil {
+			return nil
+		}
+		for _, item := range page.Items {
+			result.ids[item.ID] = true
+		}
+		if page.Next == "" || page.Next == cursor {
+			break
+		}
+		cursor = page.Next
+	}
+	return result
+}
+
+func (msg message) canFavorite() bool {
+	return !msg.Deleted && msg.System == "" && !msg.hasPacket()
+}
+func (m *model) favoriteMessage(msg message) tea.Cmd {
+	if !msg.canFavorite() {
+		return m.report(fmt.Errorf("这条消息不能收藏"))
+	}
+	done := func() tea.Cmd {
+		if m.favoriteIDs == nil {
+			m.favoriteIDs = make(map[int]bool)
+		}
+		m.favoriteIDs[msg.ID] = true
+		return m.finish("已收藏消息 · 按 F 查看")
+	}
+	if m.s == nil {
+		m.favorites = slices.DeleteFunc(m.favorites, func(x message) bool { return x.ID == msg.ID })
+		m.favorites = append([]message{msg}, m.favorites...)
+		return done()
+	}
+	return m.request("POST", msgPath(msg.ID)+"/favorite", dict{}, nil, done)
+}
 func (m *model) savedList(cursor string) tea.Cmd {
 	var out struct {
 		Items []struct {
@@ -128,7 +180,11 @@ func (m *model) savedList(cursor string) tea.Cmd {
 	}
 	apply := func() tea.Cmd {
 		p := m.show("消息收藏")
+		if m.favoriteIDs == nil || cursor == "" && out.Next == "" {
+			m.favoriteIDs = map[int]bool{}
+		}
 		add := func(msg message, missing bool) {
+			m.favoriteIDs[msg.ID] = true
 			label := msg.Body
 			if label == "" {
 				label = "[附件]"
@@ -162,11 +218,12 @@ func (m *model) savedList(cursor string) tea.Cmd {
 					}
 					d.add("取消收藏", func() tea.Cmd {
 						return m.confirm("取消收藏？", func() tea.Cmd {
+							done := func() tea.Cmd { delete(m.favoriteIDs, msg.ID); return m.finish("已取消收藏") }
 							if m.s == nil {
 								m.favorites = slices.DeleteFunc(m.favorites, func(x message) bool { return x.ID == msg.ID })
-								return m.finish("已取消收藏")
+								return done()
 							}
-							return m.action("DELETE", path, nil, "已取消收藏")
+							return m.request("DELETE", path, nil, nil, done)
 						})
 					})
 					return nil
