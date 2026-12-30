@@ -213,6 +213,9 @@ func (m *model) openEmoji(msg message, home bool) tea.Cmd {
 	return nil
 }
 func (m *model) frequentEmoji() []string {
+	if m.emojis == nil || len(m.emojis.Groups) == 0 {
+		return m.book.Pinned
+	}
 	keys := slices.DeleteFunc(m.book.ranked(time.Now().Unix()), func(k string) bool { return slices.Contains(m.book.Pinned, k) })
 	return slices.Concat(m.book.Pinned, keys[:min(32, len(keys))], strings.Fields("⬆️ ⬇️ ⬅️ ➡️"), m.emojis.Groups[0].Items)
 }

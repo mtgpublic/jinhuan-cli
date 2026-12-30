@@ -9,22 +9,21 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// Use the terminal's own foreground for prose. Only controls and status
-// indicators need an explicit color.
 var (
-	accent    = lipgloss.AdaptiveColor{Light: "#00665E", Dark: "#67DCC5"}
-	secondary = lipgloss.AdaptiveColor{Light: "#505E70", Dark: "#9AA7B9"}
-	mint      = lipgloss.NewStyle().Foreground(accent).Bold(true).Render
-	sky       = lipgloss.NewStyle().Foreground(accent).Render
-	muted     = lipgloss.NewStyle().Foreground(secondary).Render
-	line      = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#C2CDD5", Dark: "#3D4958"}).Render
-	gold      = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#854B04", Dark: "#F2BF79"}).Render
-	failure   = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#AB2737", Dark: "#FF929E"}).Render
-	bold      = lipgloss.NewStyle().Bold(true).Render
-	light     = lipgloss.NewStyle().Render
-	active    = lipgloss.NewStyle().
-			Background(lipgloss.AdaptiveColor{Light: "#CBEFE8", Dark: "#164640"}).
-			Foreground(lipgloss.AdaptiveColor{Light: "#00453F", Dark: "#C1FFF1"}).Bold(true).Render
+	accent     = lipgloss.AdaptiveColor{Light: "#00665E", Dark: "#65E6C5"}
+	secondary  = lipgloss.AdaptiveColor{Light: "#505E70", Dark: "#8294A8"}
+	mint       = lipgloss.NewStyle().Foreground(accent).Bold(true).Render
+	sky        = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#205997", Dark: "#92BDFF"}).Bold(true).Render
+	muted      = lipgloss.NewStyle().Foreground(secondary).Render
+	line       = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#C2CDD5", Dark: "#344659"}).Render
+	authorGold = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#854B04", Dark: "#FFD098"}).Bold(true).Render
+	gold       = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#854B04", Dark: "#FFD098"}).Render
+	failure    = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#AB2737", Dark: "#FF929E"}).Render
+	bold       = lipgloss.NewStyle().Bold(true).Render
+	light      = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#1D2C3B", Dark: "#E3EBF4"}).Render
+	active     = lipgloss.NewStyle().
+			Background(lipgloss.AdaptiveColor{Light: "#CBEFE8", Dark: "#17433F"}).
+			Foreground(lipgloss.AdaptiveColor{Light: "#00453F", Dark: "#92F3D9"}).Bold(true).Render
 )
 
 var backgroundReply = regexp.MustCompile("\x1b\\]11;rgb:([a-fA-F0-9]{1,4})/([a-fA-F0-9]{1,4})/([a-fA-F0-9]{1,4})")

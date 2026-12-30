@@ -179,7 +179,9 @@ func (m *model) panelKey(k tea.KeyMsg) tea.Cmd {
 	if key == "esc" {
 		return m.backPanel()
 	}
-	p.info = ""
+	if p != m.checkPanel {
+		p.info = ""
+	}
 	if p.pack != nil {
 		return m.packKey(key)
 	}

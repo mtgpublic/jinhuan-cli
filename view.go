@@ -5,7 +5,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"image"
 	"strings"
-	"time"
 )
 
 func fit(s string, w int) string {
@@ -46,7 +45,9 @@ func (m *model) welcome() string {
 			update = "4 更新中"
 		}
 		if m.installed {
-			update = "4 已更新"
+			update = "4 请重启"
+		} else if m.installFailed {
+			update = "4 失败"
 		}
 		mode := "6 不保存"
 		if m.memoryOnly {
@@ -133,26 +134,29 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 	if msg.Mine {
 		name = "你"
 	}
-	stamp := time.Unix(msg.Created, 0).Local().Format("15:04:05")
-	if w < 58 {
-		stamp = stamp[:5]
-	}
 	prefix := "  "
 	if selected {
 		prefix = mint("› ")
 	}
-	left := len(stamp) + 4
-	author := ansi.Truncate(name, min(32, w-left-12), "…")
-	head := prefix + muted(stamp) + "  " + bold(author)
+	left := 2
+	limit := min(44, w-16)
+	handle := simple(msg.User.Username)
+	if handle != "" && handle != name {
+		name = ansi.Truncate(name, max(5, limit-ansi.StringWidth(handle)-3), "…") + "  @" + handle
+	}
+	author := ansi.Truncate(name, limit, "…")
+	switch {
+	case msg.Mine:
+		author = mint(author)
+	case []rune(name)[0]%2 == 1:
+		author = authorGold(author)
+	default:
+		author = sky(author)
+	}
+	head := prefix + author
 	links[0] = []region{
 		{image.Rect(0, 0, left, 1), target{msg.ID, 0, "focus"}},
 		{image.Rect(left, 0, left+ansi.StringWidth(author), 1), target{msg.ID, 0, "mention"}},
-	}
-	if w >= 58 && ansi.StringWidth(head)+20 < w {
-		id := fmt.Sprintf("#%d", msg.ID)
-		x := ansi.StringWidth(head) + 2
-		head += "  " + muted(id)
-		links[0] = append(links[0], region{image.Rect(x, 0, x+len(id), 1), target{msg.ID, 0, "focus"}})
 	}
 	if selected && !msg.Deleted && m.page == nil && !m.menu {
 		for _, button := range []struct{ label, key string }{{"回复", "r"}, {"+1", "1"}, {"表情", "emoji"}, {"短句", "boost"}} {
@@ -165,7 +169,7 @@ func (m *model) block(msg message, w, h int, selected bool) ([]string, map[int][
 				break
 			}
 			links[0] = append(links[0], region{image.Rect(x, 0, end, 1), target{msg.ID, 0, button.key}})
-			head += "  " + sky(button.label)
+			head += "  " + muted(button.label)
 		}
 	}
 	lines := []string{head, ""}
@@ -437,7 +441,7 @@ func (m *model) View() string {
 		return screen([]string{"", mint("  尽欢 CLI  /  快捷键"), "",
 			"  m / e     群聊菜单 / 消息操作",
 			"  f / s     消息收藏 / 收藏的表情",
-			"  /         搜索 · 双击 Esc 隐藏终端",
+			"  /         命令菜单 · /search 搜索 · /g 切换群聊",
 			"  i         输入文字，Enter 发送，Esc 回到浏览",
 			"  g         群聊菜单，数字直接进入，b/n 翻页",
 			"  j / k     选择下一条 / 上一条消息",
@@ -452,7 +456,7 @@ func (m *model) View() string {
 			"  看图      双击或滚轮缩放，拖动平移，点空白关闭",
 			"  t         缩略图大小：自动 / 小 / 大",
 			"  x         取消回复、移除图片或回到最新",
-			"  l         刷新整个界面",
+			"  l         刷新整个界面 · 双击 Esc 隐藏终端",
 			"  q         退出程序", "", muted("  按任意键返回")}, w, h)
 	}
 	r := m.room()
@@ -468,6 +472,9 @@ func (m *model) View() string {
 		m.zoom = false
 		m.followID = 0
 		m.resetScale()
+	}
+	if m.slash != nil {
+		return m.slashView()
 	}
 	lines := []string{m.header()}
 	if !m.compact() {
@@ -486,7 +493,7 @@ func (m *model) View() string {
 			}
 		}
 	}
-	footer := 2 + len(preview)
+	footer := 1 + m.draftHeight() + len(preview)
 	if h >= 16 {
 		footer++
 	}
@@ -509,7 +516,13 @@ func (m *model) View() string {
 		}
 	}
 	if r.reply != 0 {
-		label = fmt.Sprintf("回复 #%d", r.reply)
+		label = "正在回复"
+		for _, msg := range r.messages {
+			if msg.ID == r.reply {
+				label = "回复 " + simple(msg.User.label())
+				break
+			}
+		}
 	}
 	if r.file != nil {
 		if r.reply == 0 {
@@ -541,7 +554,8 @@ func (m *model) View() string {
 	for _, s := range preview {
 		lines = append(lines, "   "+s)
 	}
-	lines = append(lines, m.composerBar(len(lines), label, false), m.draftLine())
+	lines = append(lines, m.composerBar(len(lines), label, false))
+	lines = append(lines, m.draftRows()...)
 	if !m.compact() {
 		lines = append(lines, m.footerHints())
 	}
@@ -586,7 +600,9 @@ func (m *model) header() string {
 			title = " " + bold("# "+simple(g.Name)) + "   " + badge
 		}
 		if m.installed {
-			buttons = append(buttons, button{"已更新", "updateClient"})
+			buttons = append(buttons, button{"更新成功·请重启", "updateClient"})
+		} else if m.installFailed {
+			buttons = append(buttons, button{"更新失败·查看", "updateClient"})
 		} else if m.release != nil {
 			label := "更新"
 			if m.installing {

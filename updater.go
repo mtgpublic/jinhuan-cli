@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"debug/buildinfo"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"fmt"
 	tea "github.com/charmbracelet/bubbletea"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -45,6 +47,8 @@ type updateDownload struct {
 type maintenance struct {
 	autoInstall, installing                      bool
 	updateError                                  error
+	installedTag                                 string
+	installFailed                                bool
 	release                                      *releaseInfo
 	memoryOnly, clearOnExit, installed, checking bool
 	checkPanel                                   *panel
@@ -92,7 +96,7 @@ func releaseRequest(ctx context.Context, url string) (io.ReadCloser, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "jinhuan-cli/"+version)
-	client := http.Client{CheckRedirect: func(r *http.Request, via []*http.Request) error {
+	client := http.Client{Transport: releaseTransport(ctx), CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		host := r.URL.Hostname()
 		if len(via) > 4 || r.URL.Scheme != "https" || !(host == "github.com" || strings.HasSuffix(host, ".githubusercontent.com")) {
 			return errors.New("更新地址不受信任")
@@ -101,7 +105,21 @@ func releaseRequest(ctx context.Context, url string) (io.ReadCloser, error) {
 	}}
 	resp, e := client.Do(req)
 	if e != nil {
-		return nil, errors.New("无法连接 GitHub，请稍后重试")
+		var dns *net.DNSError
+		var cert *tls.CertificateVerificationError
+		var network net.Error
+		reason := "无法连接，请检查网络或代理"
+		switch {
+		case errors.As(e, &cert):
+			reason = "证书验证失败，请检查系统时间和证书"
+		case errors.As(e, &dns):
+			reason = "域名解析失败，请检查 DNS"
+		case strings.Contains(e.Error(), "proxyconnect"):
+			reason = "代理连接失败，请检查代理设置"
+		case errors.As(e, &network) && network.Timeout():
+			reason = "连接超时，请检查网络或代理"
+		}
+		return nil, fmt.Errorf("%s %s", req.URL.Hostname(), reason)
 	}
 	if resp.StatusCode != 200 {
 		resp.Body.Close()
@@ -109,10 +127,24 @@ func releaseRequest(ctx context.Context, url string) (io.ReadCloser, error) {
 	}
 	return resp.Body, nil
 }
+
+const directManifest = "https://github.com/" + project + "/releases/latest/download/update.json"
+
 func checkRelease(parent context.Context, current string) releaseCheck {
-	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	primary := checkManifest(parent, current, "https://api.github.com/repos/"+project+"/releases/latest")
+	if primary.err == nil || parent.Err() != nil {
+		return primary
+	}
+	fallback := checkManifest(parent, current, directManifest)
+	if fallback.err != nil {
+		fallback.err = fmt.Errorf("发布页 %v · 版本接口 %v", fallback.err, primary.err)
+	}
+	return fallback
+}
+func checkManifest(parent context.Context, current, endpoint string) releaseCheck {
+	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
 	defer cancel()
-	body, e := releaseRequest(ctx, "https://api.github.com/repos/"+project+"/releases/latest")
+	body, e := releaseRequest(ctx, endpoint)
 	if e != nil {
 		return releaseCheck{err: e}
 	}
@@ -247,6 +279,8 @@ func (m *model) checkUpdates() tea.Cmd {
 	if m.checking || m.installing || m.installed {
 		return nil
 	}
+	m.installFailed = false
+	m.status = ""
 	m.checking = true
 	ctx := m.ctx
 	return func() tea.Msg { return checkRelease(ctx, version) }
@@ -255,7 +289,10 @@ func (m *model) downloadUpdate() tea.Cmd {
 	if m.installing || m.release == nil || m.installed {
 		return nil
 	}
+	m.status = ""
 	m.installing = true
+	m.updateError = nil
+	m.installFailed = false
 	r, ctx := m.release, m.ctx
 	m.refreshUpdatePanel()
 	return func() tea.Msg { return r.download(ctx, version) }
@@ -264,25 +301,41 @@ func (m *model) finishUpdate(v updateDownload) {
 	if !m.installing {
 		return
 	}
+	path, err := executablePath()
+	if v.err == nil {
+		v.err = err
+	}
+	m.installAt(path, v)
+}
+func (m *model) installAt(path string, v updateDownload) {
 	m.installing = false
 	m.updateError = v.err
 	if v.err == nil {
-		path, e := executablePath()
-		if e == nil {
-			e = replaceBinary(path, bytes.NewReader(v.data), v.asset)
-		}
+		e := replaceBinary(path, bytes.NewReader(v.data), v.asset)
 		m.updateError = e
 		if e == nil {
 			m.installed = true
+			m.installedTag = m.release.Tag
 			m.release = nil
 		}
 	}
+	m.installFailed = m.updateError != nil
+	m.status = m.updateResult()
 	m.refreshUpdatePanel()
+}
+func (m *model) updateResult() string {
+	if m.installed {
+		return "更新成功 · 请重启客户端启用 " + m.installedTag
+	}
+	if m.installFailed {
+		return "更新失败 · " + m.updateError.Error()
+	}
+	return ""
 }
 func (m *model) updatesMenu() tea.Cmd {
 	m.checkPanel = m.show("客户端更新 · v" + version)
 	var cmd tea.Cmd
-	if m.release == nil {
+	if m.release == nil && m.updateError == nil {
 		cmd = m.checkUpdates()
 	}
 	m.refreshUpdatePanel()
@@ -290,7 +343,7 @@ func (m *model) updatesMenu() tea.Cmd {
 }
 func (m *model) refreshUpdatePanel() {
 	p := m.checkPanel
-	if p == nil || m.page != p {
+	if p == nil {
 		return
 	}
 	p.rows = nil
@@ -306,12 +359,23 @@ func (m *model) refreshUpdatePanel() {
 		return
 	}
 	if m.updateError != nil {
-		p.info = m.updateError.Error()
+		p.info = "检查失败 · " + m.updateError.Error()
+		if m.installFailed {
+			p.info = m.updateResult()
+		}
+		m.detailRows(p, p.info)
+		p.add("复制浏览器下载地址", func() tea.Cmd {
+			return m.copyText("https://github.com/" + project + "/releases/latest/download/" + binaryName())
+		})
 	}
 	switch {
 	case m.installed:
-		p.add("已安装，重新打开程序生效", nil)
-		p.add("退出客户端", func() tea.Cmd { return tea.Quit })
+		p.info = m.updateResult()
+		p.add("已下载并校验 "+m.installedTag, nil)
+		p.add("请退出并重新打开客户端", nil)
+		p.add("退出客户端", func() tea.Cmd {
+			return m.confirm("退出客户端？未发送的草稿会丢失", func() tea.Cmd { return tea.Quit })
+		})
 	case m.release != nil:
 		p.add("下载并安装 "+m.release.Tag, func() tea.Cmd {
 			return m.confirm("安装 "+m.release.Tag+"？下次启动生效", func() tea.Cmd {

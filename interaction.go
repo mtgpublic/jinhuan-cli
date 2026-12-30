@@ -139,6 +139,9 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		}
 		return nil
 	}
+	if m.slash != nil {
+		return m.slashMouse(v)
+	}
 	if v.Action == tea.MouseActionPress && v.Button == tea.MouseButtonLeft {
 		if hit := m.hit(v.X, v.Y); strings.HasPrefix(hit.action, "hint:") {
 			m.down, m.origin = hit, image.Pt(v.X, v.Y)
@@ -334,7 +337,8 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 			m.origin = image.Pt(v.X, v.Y)
 			return nil
 		}
-		if v.Y == m.inputRow() {
+		if v.Y >= m.inputRow() && v.Y < m.inputRow()+m.draftHeight() {
+			m.draftClick(v.X-4, v.Y-m.inputRow())
 			m.typing = true
 			return nil
 		}

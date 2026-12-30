@@ -14,35 +14,44 @@ func (m *model) mainMenu() tea.Cmd {
 	p := m.show("群聊菜单")
 	if m.bot {
 		p.title = "BOT 空间"
-		p.add("返回群聊", func() tea.Cmd { return m.switchRoom(m.g, false) })
+	}
+	m.groupCommands(func(key, label string, run func() tea.Cmd) { p.add(label, run) })
+	return nil
+}
+
+// Both the menu and slash picker use the same actions and availability rules.
+func (m *model) groupCommands(add func(string, string, func() tea.Cmd)) {
+	if m.bot {
+
+		add("back", "返回群聊", func() tea.Cmd { return m.switchRoom(m.g, false) })
 		if m.input.Value() == "" {
-			p.add("查看机器人指令 · 填入 /help", func() tea.Cmd { return m.insert("/help") })
+			add("bothelp", "查看机器人指令 · 填入 /help", func() tea.Cmd { return m.insert("/help") })
 		}
 		if m.botManage {
-			p.add("BOT 成员与操作记录", m.botMembers)
+			add("botmembers", "BOT 成员与操作记录", m.botMembers)
 		}
 	}
 	if m.s != nil {
-		p.add("源站群聊 · 终端内打开   W", m.enterSite)
+		add("w", "源站群聊 · 终端内打开   W", m.enterSite)
 	}
 	r := m.room()
 	if i := m.actionIndex(); i >= 0 {
 		msg := r.messages[i]
-		p.add(fmt.Sprintf("消息操作  #%d   E", msg.ID), func() tea.Cmd { return m.messageMenu(msg, 0) })
+		add("e", fmt.Sprintf("消息操作  #%d   E", msg.ID), func() tea.Cmd { return m.messageMenu(msg, 0) })
 	}
-	p.add("搜索聊天记录   /", m.searchBox)
-	p.add("图片记录", func() tea.Cmd { return m.search("", true, 0) })
+	add("search", "搜索聊天记录   /search", m.searchBox)
+	add("photos", "图片记录", func() tea.Cmd { return m.search("", true, 0) })
 	if !m.bot {
-		p.add("@我和回复我", func() tea.Cmd { return m.listGroup("mentions", "未读提及与回复", 0) })
+		add("mentions", "@我和回复我", func() tea.Cmd { return m.listGroup("mentions", "未读提及与回复", 0) })
 	}
-	p.add("消息收藏   F", func() tea.Cmd { return m.savedList("") })
-	p.add("收藏的表情   S", m.stickerList)
-	p.add("插入表情", func() tea.Cmd { return m.emojiMenu(message{}) })
-	p.add("粘贴图片", func() tea.Cmd { m.finish(""); return m.paste(false) })
+	add("f", "消息收藏   F", func() tea.Cmd { return m.savedList("") })
+	add("s", "收藏的表情   S", m.stickerList)
+	add("emoji", "插入表情", func() tea.Cmd { return m.emojiMenu(message{}) })
+	add("y", "粘贴图片", func() tea.Cmd { m.finish(""); return m.paste(false) })
 	if r.file != nil && r.file.source == nil {
-		p.add("待发附件", m.draftMenu)
+		add("drafts", "待发附件", m.draftMenu)
 	}
-	p.add("添加图片或视频 · 本地路径", func() tea.Cmd {
+	add("attach", "添加图片或视频 · 本地路径", func() tea.Cmd {
 		return m.ask("图片或视频路径 · 最多 12 项", "", func(raw string) tea.Cmd {
 			cmd, ok := m.stagePath(raw, false)
 			if !ok {
@@ -56,11 +65,11 @@ func (m *model) mainMenu() tea.Cmd {
 			return cmd
 		})
 	})
-	p.add("发送图片", func() tea.Cmd { m.finish(""); return m.key(tea.KeyMsg{Type: tea.KeyCtrlU}) })
-	p.add("发送文件", m.sendFile)
-	p.add("群文件", func() tea.Cmd { return m.listGroup("files", "群文件", 0) })
-	p.add("群成员 · 选择后 @", m.membersMenu)
-	p.add("群公告", func() tea.Cmd {
+	add("img", "发送图片", func() tea.Cmd { m.finish(""); return m.key(tea.KeyMsg{Type: tea.KeyCtrlU}) })
+	add("file", "发送文件", m.sendFile)
+	add("files", "群文件", func() tea.Cmd { return m.listGroup("files", "群文件", 0) })
+	add("members", "群成员 · 选择后 @", m.membersMenu)
+	add("notice", "群公告", func() tea.Cmd {
 		for _, g := range m.groups {
 			if g.ID == m.g {
 				m.showText(g.Name, g.Notice)
@@ -68,32 +77,31 @@ func (m *model) mainMenu() tea.Cmd {
 		}
 		return nil
 	})
-	p.add("群设置 · 置顶与通知", m.settings)
+	add("settings", "群设置 · 置顶与通知", m.settings)
 	if !m.bot {
-		p.add("群活动 · 投票与接龙", m.activities)
-		p.add("红包记录 · 群红包袋", m.packets)
-		p.add("发红包", m.createPacket)
-		p.add("抽卡 · 奖池与记录", m.cards)
-		p.add("猜词专区", m.guessMenu)
+		add("activity", "群活动 · 投票与接龙", m.activities)
+		add("packets", "红包记录 · 群红包袋", m.packets)
+		add("packet", "发红包", m.createPacket)
+		add("cards", "抽卡 · 奖池与记录", m.cards)
+		add("guess", "猜词专区", m.guessMenu)
 	}
 	if !m.bot {
-		p.add("BOT 空间", func() tea.Cmd { return m.switchRoom(m.g, true) })
+		add("bot", "BOT 空间", func() tea.Cmd { return m.switchRoom(m.g, true) })
 	}
-	p.add("欢欢助手 · 填入聊天指令", func() tea.Cmd { m.input.CursorStart(); return m.insert("@@ ") })
-	p.add("更多源站功能 · 独立网页", m.webMenu)
-	p.add("水群榜", m.rankMenu)
-	p.add("引用帖子", func() tea.Cmd {
+	add("assistant", "欢欢助手 · 填入聊天指令", func() tea.Cmd { m.input.CursorStart(); return m.insert("@@ ") })
+	add("web", "更多源站功能 · 独立网页", m.webMenu)
+	add("rank", "水群榜", m.rankMenu)
+	add("quote", "引用帖子", func() tea.Cmd {
 		return m.ask("请输入帖子编号", "", func(v string) tea.Cmd { return m.insert("No." + v + " ") })
 	})
-	p.add("导出已加载消息", m.export)
-	p.add("界面配色 · 跟随终端 / 深色 / 浅色", m.themeMenu)
-	p.add("切换图片遮罩   B", func() tea.Cmd { m.finish(""); return m.toggleMask() })
-	p.add("回到最新消息", func() tea.Cmd { m.finish(""); return m.latest() })
-	p.add("切换群聊", func() tea.Cmd { m.finish(""); return m.key(tea.KeyMsg{Type: tea.KeyTab}) })
-	p.add("客户端更新 · v"+version, m.updatesMenu)
-	p.add("清除本机数据并退出", m.confirmClear)
-	p.add("快捷键", func() tea.Cmd { m.finish(""); m.help = true; return nil })
-	return nil
+	add("export", "导出已加载消息", m.export)
+	add("theme", "界面配色 · 跟随终端 / 深色 / 浅色", m.themeMenu)
+	add("b", "切换图片遮罩   B", func() tea.Cmd { m.finish(""); return m.toggleMask() })
+	add("latest", "回到最新消息", func() tea.Cmd { m.finish(""); return m.latest() })
+	add("g", "切换群聊", func() tea.Cmd { m.finish(""); return m.key(tea.KeyMsg{Type: tea.KeyTab}) })
+	add("update", "客户端更新 · v"+version, m.updatesMenu)
+	add("clear", "清除本机数据并退出", m.confirmClear)
+	add("h", "快捷键", func() tea.Cmd { m.finish(""); m.help = true; return nil })
 }
 func (m *model) searchBox() tea.Cmd {
 	return m.ask("搜索正文或 @用户名", "", func(q string) tea.Cmd {

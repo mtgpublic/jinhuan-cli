@@ -123,7 +123,7 @@ func (m *model) gridRows(p *panel) int {
 	return min(3, max(1, (len(p.rows)-p.top+m.gridCols()-1)/m.gridCols()))
 }
 func (m *model) gridSize() image.Point {
-	size := image.Pt(min(11, (m.w-3)/m.gridCols()), min(4, (m.panelHeight(m.page)-4)/m.gridRows(m.page)))
+	size := image.Pt(min(10, (m.w-3)/m.gridCols()), min(3, (m.panelHeight(m.page)-4)/m.gridRows(m.page)))
 	if m.cell.w > 0 && !m.blocks {
 		size.X = min(size.X, max(1, 480/m.cell.w))
 		size.Y = min(size.Y, max(1, 400/max(1, m.cell.h)))

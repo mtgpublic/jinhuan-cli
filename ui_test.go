@@ -184,7 +184,7 @@ func TestCompactComposer(t *testing.T) {
 		m.room().reply = 0
 		m.status = ""
 		view := ansi.Strip(m.View())
-		wantRows := h - 3
+		wantRows := h - 2 - m.draftHeight()
 		if h >= 16 {
 			wantRows--
 		}
@@ -195,7 +195,7 @@ func TestCompactComposer(t *testing.T) {
 		m.key(letter("草稿"))
 		m.room().reply = 119448
 		view = ansi.Strip(m.View())
-		if !m.typing || !strings.Contains(strings.Split(view, "\n")[m.inputRow()], "草稿") || !strings.Contains(view, "回复 #119448") || strings.Contains(view, "Ctrl+V") || strings.Contains(view, "Enter 发送") {
+		if !m.typing || !strings.Contains(strings.Split(view, "\n")[m.inputRow()], "草稿") || !strings.Contains(view, "回复 小屿") || strings.Contains(view, "Ctrl+V") || strings.Contains(view, "Enter 发送") {
 			t.Fatal(size, view)
 		}
 		m.status = "发送失败"

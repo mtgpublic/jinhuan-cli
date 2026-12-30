@@ -17,7 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.15.0"
+const version = "0.16.0"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -35,6 +35,7 @@ type room struct {
 	since           int64
 }
 type model struct {
+	slash             *slashPicker
 	terminalDark      bool
 	stickerGeneration int
 	preload           *packDownload
@@ -524,6 +525,10 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		m.down = target{}
 		m.dragging = false
 		m.w, m.h = windowBounds(v.Width, v.Height)
+		if m.slash != nil {
+			m.slash.field.Width = max(8, m.w-7)
+			m.slash.field.SetCursor(m.slash.field.Position())
+		}
 		m.input.Width = max(8, m.w-7)
 		if m.mode == "name" || m.mode == "password" {
 			m.input.Width = max(1, min(36, m.w-8))
@@ -843,7 +848,7 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 	if m.page != nil {
 		return m.panelKey(k)
 	}
-	if !k.Paste && (key == "B" || key == "b") && !m.menu && !m.help && m.contextID == 0 && (m.zoom || !m.typing) {
+	if m.slash == nil && !k.Paste && (key == "B" || key == "b") && !m.menu && !m.help && m.contextID == 0 && (m.zoom || !m.typing) {
 		return m.toggleMask()
 	}
 	if m.help {
@@ -993,6 +998,12 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		}
 		return m.images()
 	}
+	if m.slash != nil {
+		return m.slashKey(k)
+	}
+	if (!m.typing || m.input.Value() == "") && k.Type == tea.KeyRunes && !k.Paste && strings.HasPrefix(string(k.Runes), "/") {
+		return m.openSlash(string(k.Runes))
+	}
 	if k.Type == tea.KeyRunes && (k.Paste || len(k.Runes) > 1) && !m.mention {
 		if cmd, ok := m.stagePath(string(k.Runes), strings.TrimSpace(m.input.Value()) == "/img"); ok {
 			return cmd
@@ -1004,8 +1015,6 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			return m.enterSite()
 		case "m", "M":
 			return m.shortcut("more")
-		case "/":
-			return m.searchBox()
 		case "f", "F":
 			return m.savedList("")
 		case "s", "S":

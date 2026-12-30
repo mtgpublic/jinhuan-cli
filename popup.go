@@ -21,17 +21,24 @@ func (m *model) panelHeight(p *panel) int {
 	if p.field != nil {
 		h = 6
 	}
-	if p.pack != nil || p.grid != nil || p.image != nil || p.previewKey != "" {
+	if p.image != nil || p.previewKey != "" {
 		h = max(10, m.h*3/5)
 	}
-	if p.grid != nil && !p.grid.list {
-		h = min(h, 4+4*m.gridRows(p))
+	if p.pack != nil || p.grid != nil || p.previewKey != "" || strings.HasPrefix(p.title, "表情分类") {
+		h = min(13, max(9, m.h/2))
 	}
-	return min(h, max(7, m.h-m.popupFooter()-3))
+	if p.grid != nil && !p.grid.list {
+		h = min(h, 4+3*m.gridRows(p))
+	}
+	return min(h, max(7, m.h-m.popupFooterFor(p)-3))
 }
-func (m *model) popupFooter() int {
+func (m *model) popupFooter() int { return m.popupFooterFor(m.page) }
+func (m *model) popupFooterFor(p *panel) int {
 	if m.h < 14 {
 		return 0
+	}
+	if p != nil && (p.pack != nil || p.grid != nil || strings.HasPrefix(p.title, "表情分类")) {
+		return 1 + m.draftHeight()
 	}
 	return 2
 }
@@ -69,7 +76,12 @@ func (m *model) panelView() string {
 	lines := m.aboveSheet(top)
 	lines = append(lines, m.panelRows()...)
 	if top > 0 && m.popupFooter() > 0 {
-		lines = append(lines, m.composerBar(len(lines), "", true), m.draftLine())
+		lines = append(lines, m.composerBar(len(lines), "", true))
+		if m.popupFooter() > 2 {
+			lines = append(lines, m.draftRows()...)
+		} else {
+			lines = append(lines, m.draftLine())
+		}
 	}
 	m.paint(lines)
 	return screen(lines, m.w, m.h)
@@ -121,7 +133,7 @@ func (m *model) composerBar(y int, label string, popup bool) string {
 		if popup && m.sheetAction == key {
 			left += active(button)
 		} else {
-			left += bold(button)
+			left += sky(button)
 		}
 	}
 	add("菜单", "more")
@@ -225,9 +237,9 @@ func (m *model) popupMouse(v tea.MouseMsg) tea.Cmd {
 
 func (m *model) inputRow() int {
 	if m.compact() {
-		return m.h - 1
+		return m.h - m.draftHeight()
 	}
-	return m.h - 2
+	return m.h - 1 - m.draftHeight()
 }
 
 // Only advertise shortcuts that apply to the current input mode.
@@ -246,8 +258,11 @@ func (m *model) footerHints() string {
 			escape = "移除附件"
 		}
 		hints = [][2]string{{"@", "提及"}, {"Esc", escape}}
+		if m.input.Value() == "" {
+			hints = append(hints, [2]string{"/", "命令"})
+		}
 	default:
-		hints = [][2]string{{"i", "输入"}, {"g", "群聊"}, {"j/k", "选消息"}, {"r", "回复"}, {"v", "看图"}, {"?", "更多"}}
+		hints = [][2]string{{"/", "命令"}, {"i", "输入"}, {"g", "群聊"}, {"j/k", "选消息"}, {"r", "回复"}, {"v", "看图"}, {"?", "更多"}}
 	}
 	out := "  "
 	for i, h := range hints {

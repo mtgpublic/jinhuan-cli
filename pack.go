@@ -28,6 +28,7 @@ type packRow struct {
 	sheet                 picture
 }
 type packGrid struct {
+	category          string
 	msg               message
 	keys              []string
 	rows              []packRow
@@ -40,7 +41,7 @@ type packGrid struct {
 
 func (m *model) showPack(msg message, title string, items []string) tea.Cmd {
 	p := m.show(strings.TrimPrefix(title, "表情包 · "))
-	g := &packGrid{msg: msg, failed: map[string]bool{}, revealed: map[string]bool{}}
+	g := &packGrid{category: title, msg: msg, failed: map[string]bool{}, revealed: map[string]bool{}}
 	p.pack = g
 	seen := map[string]bool{}
 	for _, k := range items {
@@ -61,36 +62,23 @@ func (m *model) packPage(p *panel, pick int) tea.Cmd {
 	g.pages = []int{0}
 	g.page = 0
 	w, h := max(38, m.w), max(7, m.panelHeight(p))
-	g.cols = min(10, max(3, (w-2)/12))
-	g.width = min(22, (w-2)/g.cols)
+	g.cols = min(16, max(4, (w-2)/9))
+	g.width = min(10, (w-2)/g.cols)
 	if m.cell.w > 0 && !m.blocks {
 		g.width = min(g.width, max(3, 1920/(g.cols*m.cell.w)))
 	}
 	p.pick = min(max(0, pick), max(0, len(g.keys)-1))
-	// A shorter final row can fit a whole extra line of stickers.
-	available := h - 5
-	height := min(available, max(4, min(9, g.width/2+1)))
-	if available/(height-1) > available/height && height > 5 {
-		height--
-	}
-	maxRows := min(9, available/height)
-	extras := min(maxRows, available-maxRows*height)
-	y, pictureRows := 3, 0
+	height := min(4, h-5)
+	y := 3
 	for i := 0; i < len(g.keys); {
 		pic := platformKey.MatchString(g.keys[i])
 		n := 2
 		if pic {
 			n = height
 		}
-		if y+n > h-2 || (pic && pictureRows == maxRows) {
+		if y+n > h-2 {
 			g.pages = append(g.pages, len(g.rows))
-			y, pictureRows = 3, 0
-		}
-		if pic {
-			if pictureRows < extras && y+n < h-2 {
-				n++
-			}
-			pictureRows++
+			y = 3
 		}
 		end := i + 1
 		for end < len(g.keys) && end < i+g.cols && pic == platformKey.MatchString(g.keys[end]) {
@@ -272,27 +260,11 @@ func (m *model) packView(p *panel) []string {
 	button("搜索", "/")
 	button("上页", "a")
 	button("下页", "d")
-	button("常用", "f")
-	button("精选", "tab:精选")
-	button("收藏", "s")
 	if g.msg.ID == 0 {
 		button("收藏图片", "i")
 	}
-	for _, group := range m.emojis.Groups {
-		if group.Label == "表情包 · 牌局小人" {
-			button("牌局小人", "tab:"+group.Label)
-		}
-	}
-	for _, group := range m.emojis.Groups {
-		if group.Label == "表情包 · 牌局小人" || group.Label == "表情包 · 💗" {
-			continue
-		}
-		if strings.HasPrefix(group.Label, "表情包 · ") {
-			button(strings.TrimPrefix(group.Label, "表情包 · "), "tab:"+group.Label)
-		}
-	}
 	lines[1] = bar
-	lines[2] = line(strings.Repeat("─", m.w-1))
+	lines[2] = m.categoryBar(g)
 	rows := g.visible()
 	for ri := range rows {
 		r := &rows[ri]
@@ -362,7 +334,7 @@ func (m *model) packView(p *panel) []string {
 	if m.pending {
 		lines[h-2] = gold(" 正在提交…")
 	}
-	lines[h-1] = muted(" 右键预览   A/D 翻页   P 置顶   R 重试   B 遮罩")
+	lines[h-1] = muted(" Tab 换分类  A/D 翻页  右键预览  P 置顶  R 重试")
 	if m.s != nil && m.s.disk != nil && (m.preload != nil || slices.ContainsFunc(g.keys, platformKey.MatchString)) {
 		label := "[缓存整包]"
 		if job := m.preload; job != nil {
@@ -383,6 +355,15 @@ func (m *model) packKey(key string) tea.Cmd {
 		key = strings.ToLower(key)
 	}
 	switch key {
+	case "tab", "shift+tab", "nextcategory", "prevcategory":
+		tabs := m.packCategories()
+		i := slices.IndexFunc(tabs, func(t emojiGroup) bool { return t.Label == g.category })
+		if key == "shift+tab" || key == "prevcategory" {
+			i += len(tabs) - 1
+		} else {
+			i++
+		}
+		return m.switchCategory(tabs[i%len(tabs)])
 	case "cache":
 		return m.cachePack()
 	case "q":
@@ -415,10 +396,9 @@ func (m *model) packKey(key string) tea.Cmd {
 		return m.loadPack(g)
 	}
 	if label, ok := strings.CutPrefix(key, "tab:"); ok {
-		for _, group := range m.emojis.Groups {
+		for _, group := range m.packCategories() {
 			if group.Label == label {
-				m.page = p.back
-				return m.showPack(g.msg, label, group.Items)
+				return m.switchCategory(group)
 			}
 		}
 		return nil
@@ -485,8 +465,14 @@ func (m *model) packMouse(v tea.MouseMsg) tea.Cmd {
 	g := p.pack
 	switch v.Button {
 	case tea.MouseButtonWheelUp:
+		if v.Y == 2 {
+			return m.packKey("prevcategory")
+		}
 		return m.packKey("a")
 	case tea.MouseButtonWheelDown:
+		if v.Y == 2 {
+			return m.packKey("nextcategory")
+		}
 		return m.packKey("d")
 	case tea.MouseButtonLeft:
 		if v.Y == 0 && v.X >= m.w-8 && v.X < m.w-2 {
@@ -585,4 +571,74 @@ func (m *model) packMark(p *panel, k string, pin bool) tea.Cmd {
 	m.page = p.back
 	cmd := m.showPack(p.pack.msg, p.title, items)
 	return tea.Batch(cmd, m.packPage(m.page, p.pick))
+}
+
+// Keep all categories reachable even when only two tabs fit.
+func (m *model) packCategories() []emojiGroup {
+	tabs := []emojiGroup{{Label: "常用"}, {Label: "我的表情", Items: m.book.SavedEmoji}}
+	if m.emojis != nil {
+		for _, name := range []string{"精选", "表情包 · 牌局小人"} {
+			for _, group := range m.emojis.Groups {
+				if name == group.Label {
+					tabs = append(tabs, group)
+				}
+			}
+		}
+	}
+	tabs = append(tabs, emojiGroup{"最近使用", m.book.Recent}, emojiGroup{"已置顶", m.book.Pinned})
+	if m.emojis != nil {
+		for _, group := range m.emojis.Groups {
+			if group.Label != "精选" && group.Label != "表情包 · 牌局小人" {
+				tabs = append(tabs, group)
+			}
+		}
+	}
+	return tabs
+}
+func (m *model) switchCategory(group emojiGroup) tea.Cmd {
+	msg := m.page.pack.msg
+	m.page = m.page.back
+	if group.Label == "常用" {
+		group.Items = m.frequentEmoji()
+	}
+	return m.showPack(msg, group.Label, group.Items)
+}
+func (m *model) categoryBar(g *packGrid) string {
+	tabs := m.packCategories()
+	current := max(0, slices.IndexFunc(tabs, func(t emojiGroup) bool { return t.Label == g.category }))
+	start := max(0, current-max(2, (m.w-8)/14)+1)
+	bar := " "
+	add := func(label, key string, selected bool) bool {
+		x := ansi.StringWidth(bar)
+		end := x + ansi.StringWidth(label)
+		if end > m.w-1 {
+			return false
+		}
+		g.buttons = append(g.buttons, region{image.Rect(x, 2, end, 3), target{action: key}})
+		if selected {
+			bar += active(label)
+		} else {
+			bar += sky(label)
+		}
+		return true
+	}
+	add(" ‹ ", "prevcategory", false)
+	for _, tab := range tabs[start:] {
+		name := strings.TrimPrefix(tab.Label, "表情包 · ")
+		key := "tab:" + tab.Label
+		switch name {
+		case "常用":
+			key = "f"
+		case "我的表情":
+			name = "收藏"
+			key = "s"
+		}
+		label := " " + ansi.Truncate(simple(name), min(12, (m.w-13)/2), "…") + " "
+		if ansi.StringWidth(bar+label) > m.w-4 {
+			break
+		}
+		add(label, key, tab.Label == g.category)
+	}
+	add(" › ", "nextcategory", false)
+	return bar
 }

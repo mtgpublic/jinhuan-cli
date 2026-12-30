@@ -29,7 +29,7 @@ func packButton(t *testing.T, m *model, key string) {
 	m.View()
 	for _, b := range m.page.pack.buttons {
 		if b.action == key {
-			packClick(t, m, b.Min.X+1, 1, tea.MouseButtonLeft)
+			packClick(t, m, b.Min.X+1, b.Min.Y, tea.MouseButtonLeft)
 			return
 		}
 	}
@@ -263,5 +263,35 @@ func TestOtherEmojiPacks(t *testing.T) {
 	lines, links, _ := m.block(message{ID: 7, Reactions: []reaction{{Emoji: "paiju:kick", Count: 2}}}, 80, 32, false)
 	if !strings.Contains(strings.Join(lines, ""), "踢 2") || len(links[2]) < 1 || links[2][0].action != "rx:paiju:kick" {
 		t.Fatal(lines, links)
+	}
+}
+
+func TestCompactPackTabs(t *testing.T) {
+	m := newModel(context.Background(), defaultSite, "demo")
+	m.input.SetValue("保留草稿")
+	m.emojiMenu(message{})
+	m.emojis.Groups = append(m.emojis.Groups, emojiGroup{Label: "表情包 · 长长长长长长的分类", Items: []string{"🍊"}})
+	for _, wh := range [][2]int{{38, 16}, {80, 32}, {175, 70}} {
+		m.Update(tea.WindowSizeMsg{Width: wh[0], Height: wh[1]})
+		for _, tab := range m.packCategories() {
+			frame := m.View()
+			if m.page.pack.category != tab.Label || !strings.Contains(frame, "保留草稿") || !strings.Contains(frame, "壁纸") || m.panelHeight(m.page) > 13 || m.page.pack.width > 10 {
+				t.Fatal(tab.Label, frame)
+			}
+			for _, row := range m.page.pack.visible() {
+				if row.height > 4 {
+					t.Fatal(row)
+				}
+			}
+			packButton(t, m, "nextcategory")
+		}
+		m.packKey("shift+tab")
+		if m.page.pack.keys[0] != "🍊" {
+			t.Fatal("previous")
+		}
+		m.packKey("tab")
+		if m.page.back != nil || m.page.title != "常用" {
+			t.Fatal("stacked tabs")
+		}
 	}
 }
