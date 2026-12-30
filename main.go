@@ -18,7 +18,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.4.0"
+const version = "0.4.1"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -782,7 +782,7 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		m.scroll = 0
 		return m.images()
 	case "pgup", "pgdown":
-		delta := max(1, m.h-9)
+		delta := max(1, len(m.hits)-2)
 		if key == "pgdown" {
 			delta = -delta
 		}

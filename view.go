@@ -239,7 +239,7 @@ func (m *model) feed(w, h int) []string {
 				m.hits[j] = msg.ID
 			}
 			for _, link := range links[original] {
-				link.Rectangle = link.Add(image.Pt(0, j+3))
+				link.Rectangle = link.Add(image.Pt(0, j+m.feedTop()))
 				m.targets = append(m.targets, link)
 			}
 		}
@@ -248,6 +248,13 @@ func (m *model) feed(w, h int) []string {
 		lines = append(block, lines...)
 	}
 	return append(make([]string, end), lines...)
+}
+func (m *model) compact() bool { return m.w < 92 || m.h < 28 }
+func (m *model) feedTop() int {
+	if m.compact() {
+		return 1
+	}
+	return 3
 }
 func (m *model) View() string {
 	m.frames = nil
@@ -296,7 +303,10 @@ func (m *model) View() string {
 	rule := func(title string) string {
 		return line("── ") + muted(title) + line(" "+strings.Repeat("─", max(0, w-ansi.StringWidth(title)-6)))
 	}
-	lines := []string{m.header(), rule("消息流")}
+	lines := []string{m.header()}
+	if !m.compact() {
+		lines = append(lines, rule("消息流"), "")
+	}
 	var preview []string
 	if r.file != nil {
 		if h >= 17 {
@@ -308,15 +318,47 @@ func (m *model) View() string {
 			}
 		}
 	}
-	bodyH := h - 7 - len(preview)
-	feed := m.feed(w, bodyH)
-	lines = append(lines, "")
-	lines = append(lines, feed...)
-	for len(lines) < h-4-len(preview) {
+	// Keep the composer on the last row. Compact windows reclaim both
+	// the feed heading and shortcut bar for messages.
+	hint := ""
+	if !m.compact() && !m.typing {
+		hint = " i 输入   g 群聊   j/k 选消息   v 看图   1 复读   @ 提及   y 贴图   r 回复   h 帮助   q 退出"
+	}
+	footer := 2 + len(preview)
+	if hint != "" {
+		footer++
+	}
+	bodyH := h - len(lines) - footer
+	lines = append(lines, m.feed(w, bodyH)...)
+	for len(lines) < h-footer {
 		lines = append(lines, "")
 	}
 	m.overlay(lines, len(lines))
-	divider := rule("发送消息")
+	label := ""
+	if !m.compact() {
+		label = "发送消息"
+	}
+	if !m.typing && r.selected != 0 {
+		label = fmt.Sprintf("已选 #%d", r.selected)
+	}
+	if r.reply != 0 {
+		label = fmt.Sprintf("回复 #%d", r.reply)
+	}
+	if r.file != nil {
+		if r.reply == 0 {
+			label = ""
+		} else {
+			label += " · "
+		}
+		label += fmt.Sprintf("待发送图片 %d×%d", r.file.width, r.file.height)
+	}
+	divider := rule(label)
+	if label == "" {
+		divider = line(strings.Repeat("─", w-1))
+	}
+	if m.status != "" {
+		divider = gold(" " + simple(m.status))
+	}
 	if m.input.Value() != "" || r.file != nil {
 		x := w - 9
 		m.targets = append(m.targets, region{image.Rect(x, len(lines), x+6, len(lines)+1), target{action: "send"}})
@@ -327,39 +369,16 @@ func (m *model) View() string {
 		lines = append(lines, "   "+s)
 	}
 	m.paint(lines)
-	hint := " i 输入   g 群聊   j/k 选消息   v 看图   1 复读   @ 提及   y 贴图   r 回复   h 帮助   q 退出"
-	if w < 92 {
-		hint = " i 输入   g 群聊   v 看图   y 贴图   h 帮助   q 退出"
+	if hint != "" {
+		lines = append(lines, muted(hint))
 	}
-	action := muted(" 浏览  ·  按 i 输入")
 	draft := " " + muted(">  写点什么…")
-	if m.input.Value() != "" {
-		draft = " " + muted(">  ") + light(simple(m.input.Value()))
-	}
 	if m.typing {
 		draft = " " + mint(">") + " " + m.input.View()
-		action = mint(" 输入") + "  " + muted("Enter 发送   Esc 返回浏览")
-		hint = " Ctrl+V 粘贴   Enter 发送   Esc 返回浏览"
+	} else if m.input.Value() != "" {
+		draft = " " + muted(">  ") + light(simple(m.input.Value()))
 	}
-	if !m.typing && r.selected != 0 {
-		action = muted(fmt.Sprintf(" 已选 #%d   x 回到最新", r.selected))
-	}
-	if r.reply != 0 {
-		action = sky(fmt.Sprintf(" 回复 #%d   Enter 发送   Esc 返回浏览", r.reply))
-	}
-	if r.file != nil {
-		action = gold(fmt.Sprintf(" 待发送图片 %d×%d   Enter 发送   Esc 移除", r.file.width, r.file.height))
-	}
-	if m.status != "" {
-		action = gold(" " + simple(m.status))
-	}
-	if m.mention {
-		hint = " ↑↓ 选择成员   Enter 或 Tab 插入   Esc 取消"
-	}
-	if m.contextID != 0 {
-		hint = " 点击菜单或按 r / a / 1   Esc 取消"
-	}
-	return screen(append(lines, action, draft, muted(hint)), w, h)
+	return screen(append(lines, draft), w, h)
 }
 
 func (m *model) header() string {
@@ -386,7 +405,7 @@ func (m *model) header() string {
 		title += muted("  ·  公告  " + simple(g.Notice))
 	}
 	access := muted("   g 群聊   h 帮助 ")
-	if m.w < 60 || m.typing || m.zoom {
+	if m.compact() || m.typing || m.zoom {
 		access = ""
 	}
 	return between(title, access, m.w-1)

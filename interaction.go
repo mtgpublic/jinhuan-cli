@@ -143,7 +143,7 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		return nil
 	}
 	if v.Button == tea.MouseButtonLeft {
-		if v.Y == 0 && v.X >= m.w-10 && !m.typing && m.w >= 60 {
+		if v.Y == 0 && v.X >= m.w-10 && !m.typing && !m.compact() {
 			m.help = true
 			return nil
 		}
@@ -155,12 +155,12 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 			m.origin = image.Pt(v.X, v.Y)
 			return nil
 		}
-		if v.Y == m.h-2 {
+		if v.Y == m.h-1 {
 			m.typing = true
 			return nil
 		}
 	}
-	y := v.Y - 3
+	y := v.Y - m.feedTop()
 	if y < 0 || y >= len(m.hits) {
 		return nil
 	}
@@ -338,7 +338,7 @@ func (m *model) overlay(lines []string, bottom int) {
 		lines[m.menuY] = active(fit(" r 回复", 12)) + sky(fit(" a @发送者", 12)) + gold(fit(" 1 +1复读", 12))
 	} else if m.mention {
 		list := m.matches()
-		n := min(5, bottom-3, len(list))
+		n := min(5, bottom-m.feedTop(), len(list))
 		if n == 0 {
 			lines[bottom-1] = muted("  无匹配成员 · Esc 关闭")
 			if m.room().fetching {

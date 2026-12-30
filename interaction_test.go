@@ -17,7 +17,7 @@ func TestContextAndMention(t *testing.T) {
 	right := func() {
 		for j, id := range m.hits {
 			if id == 119448 {
-				m.mouse(tea.MouseMsg{Button: tea.MouseButtonRight, Y: j + 3})
+				m.mouse(tea.MouseMsg{Button: tea.MouseButtonRight, Y: j + m.feedTop()})
 				if !strings.Contains(m.View(), "@发送者") {
 					t.Fatal("menu missing")
 				}

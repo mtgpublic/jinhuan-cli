@@ -173,3 +173,35 @@ func TestLetterShortcuts(t *testing.T) {
 		t.Fatal("size shortcut failed")
 	}
 }
+
+func TestCompactComposer(t *testing.T) {
+	m := newModel(context.Background(), defaultSite, "demo")
+	for _, size := range [][2]int{{38, 10}, {70, 35}, {120, 18}, {92, 27}, {91, 28}, {120, 36}} {
+		w, h := size[0], size[1]
+		m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+		m.typing = false
+		m.input.Reset()
+		m.room().reply = 0
+		m.status = ""
+		view := ansi.Strip(m.View())
+		if m.compact() && (len(m.hits) != h-3 || strings.Contains(view, "帮助") || strings.Contains(view, "消息流")) {
+			t.Fatal(size, view)
+		}
+		clickAt(m, image.Pt(4, h-1))
+		m.key(letter("草稿"))
+		m.room().reply = 119448
+		view = ansi.Strip(m.View())
+		if !m.typing || !strings.Contains(strings.Split(view, "\n")[h-1], "草稿") || !strings.Contains(view, "回复 #119448") || strings.Contains(view, "Ctrl+V") || strings.Contains(view, "Enter 发送") {
+			t.Fatal(size, view)
+		}
+		m.status = "发送失败"
+		if !strings.Contains(m.View(), m.status) {
+			t.Fatal("missing error")
+		}
+		if cmd := clickAt(m, findButton(t, m, "send", 0, 0)); cmd == nil {
+			t.Fatal("send")
+		} else {
+			m.Update(cmd())
+		}
+	}
+}
