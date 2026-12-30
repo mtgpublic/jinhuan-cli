@@ -36,9 +36,22 @@ func choose(t *testing.T, m *model, label string) {
 	if m.page == nil {
 		t.Fatal("missing menu", label, m.status)
 	}
-	for _, x := range m.page.rows {
+	for i, x := range m.page.rows {
 		if (x.label == label || strings.HasPrefix(x.label, label) && label != "填入正文") && x.run != nil {
-			runCmd(t, m, x.run())
+			m.View()
+			for i >= m.page.top+m.h-4 {
+				m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown})
+				m.View()
+			}
+			for i < m.page.top {
+				m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelUp})
+				m.View()
+			}
+			y := i - m.page.top + 2
+			for _, a := range []tea.MouseAction{tea.MouseActionPress, tea.MouseActionRelease} {
+				_, cmd := m.Update(tea.MouseMsg{Action: a, Button: tea.MouseButtonLeft, X: 3, Y: y})
+				runCmd(t, m, cmd)
+			}
 			return
 		}
 	}
@@ -160,9 +173,16 @@ func TestLocalMenus(t *testing.T) {
 	choose(t, m, fmt.Sprintf("#%d ", msg.ID))
 	choose(t, m, "填入正文和全部附件")
 	m.View()
-	m.input.SetValue("改过的配文")
+	caption := "改过的配文"
+	if r.file.source.fixedCaption {
+		if _, e := c.s.postSaved(8, caption, 0, *r.file.source); e == nil {
+			t.Fatal("expected original caption guard")
+		}
+		caption = msg.Body
+	}
+	m.input.SetValue(caption)
 	runCmd(t, m, m.submit())
-	if len(r.messages) != 2 || r.messages[1].Body != "改过的配文" || len(r.messages[1].pics()) != 1 {
+	if len(r.messages) != 2 || r.messages[1].Body != caption || len(r.messages[1].pics()) != 1 {
 		t.Fatal("saved attachment")
 	}
 	open()

@@ -46,15 +46,16 @@ type boost struct {
 	Mine           bool
 }
 type message struct {
-	Version    string
-	Reactions  []reaction
-	Boosts     []boost
-	CanEdit    bool   `json:"can_edit"`
-	CanDelete  bool   `json:"can_delete"`
-	ReplyCount int    `json:"reply_count"`
-	System     string `json:"system_kind"`
-	Post       int    `json:"meme_id"`
-	Redpack    json.RawMessage
+	fixedCaption bool
+	Version      string
+	Reactions    []reaction
+	Boosts       []boost
+	CanEdit      bool   `json:"can_edit"`
+	CanDelete    bool   `json:"can_delete"`
+	ReplyCount   int    `json:"reply_count"`
+	System       string `json:"system_kind"`
+	Post         int    `json:"meme_id"`
+	Redpack      json.RawMessage
 
 	ID            int
 	User          user

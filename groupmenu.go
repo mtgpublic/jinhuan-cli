@@ -12,6 +12,9 @@ import (
 
 func (m *model) mainMenu() tea.Cmd {
 	p := m.show("群聊菜单")
+	if m.s != nil {
+		p.add("源站群聊 · 终端内打开   W", m.enterSite)
+	}
 	r := m.room()
 	if i := r.current(); i >= 0 {
 		msg := r.messages[i]

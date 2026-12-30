@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"slices"
 	"strings"
+	"unicode/utf16"
 )
 
 type sticker struct {
@@ -165,7 +166,37 @@ func (m *model) savedList(cursor string) tea.Cmd {
 				if m.s == nil || missing {
 					return show()
 				}
-				return m.request("GET", path+"/media", nil, &msg, show)
+				var detail struct {
+					Body    *string
+					Media   []media
+					Version string
+				}
+				return m.request("GET", path+"/media", nil, &detail, func() tea.Cmd {
+					msg.Media, msg.Version = detail.Media, detail.Version
+					if detail.Body != nil {
+						msg.Body = *detail.Body
+						return show()
+					}
+					msg.fixedCaption = true
+					// Older servers truncate list entries at 500 UTF-16 units.
+					if len(utf16.Encode([]rune(msg.Body))) < 500 && !strings.HasSuffix(msg.Body, "�") {
+						return show()
+					}
+					var full struct {
+						Body     string
+						Favorite struct {
+							ID      int
+							Version string
+						}
+					}
+					return m.request("POST", path+"/prepare", dict{"nonce": rand.Text()}, &full, func() tea.Cmd {
+						if full.Favorite.ID != msg.ID || full.Favorite.Version != msg.Version {
+							return m.report(fmt.Errorf("来源消息已变化，请重新打开收藏"))
+						}
+						msg.Body = full.Body
+						return show()
+					})
+				})
 			})
 		}
 		if m.s == nil {
@@ -191,6 +222,12 @@ func (m *model) savedList(cursor string) tea.Cmd {
 // Keep the server-side reference until the user confirms sending. The
 // service rechecks ownership and version when it copies the attachments.
 func (s *session) postSaved(g int, body string, reply int, source message) (message, error) {
+	if source.fixedCaption && body != strings.TrimSpace(source.Body) {
+		return message{}, fmt.Errorf("本站要求收藏附件使用原配文，草稿已保留。可单独预览图片后加入草稿")
+	}
+	if source.fixedCaption {
+		body = source.Body
+	}
 	var prepared struct {
 		Media    []dict
 		Favorite struct {

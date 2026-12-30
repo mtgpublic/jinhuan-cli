@@ -64,6 +64,12 @@ func (m *model) contextKey(key string) tea.Cmd {
 }
 
 func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
+	if m.mode == "start" && m.w >= 38 && m.h >= 10 && v.Action == tea.MouseActionPress && v.Button == tea.MouseButtonLeft {
+		x, y := v.X-max(2, (m.w-54)/2), v.Y-max(1, (m.h-15)/2)-4
+		if x >= 0 && x < 19 && y >= 0 && y <= 4 && y%2 == 0 {
+			return m.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{rune('1' + y/2)}})
+		}
+	}
 	if m.help && v.Action == tea.MouseActionPress {
 		m.help = false
 		return nil
@@ -86,7 +92,9 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		case tea.MouseButtonWheelDown:
 			m.choice = min(len(m.groups)-1, m.choice+1)
 		case tea.MouseButtonLeft:
-			if v.Y >= top && v.Y < top+count {
+			width := min(54, m.w-6)
+			left := (m.w - width) / 2
+			if v.X >= left && v.X < left+width && v.Y >= top && v.Y < top+count {
 				return m.change(start + v.Y - top)
 			}
 			m.menu = false

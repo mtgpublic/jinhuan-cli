@@ -190,7 +190,7 @@ func (m *model) panelKey(k tea.KeyMsg) tea.Cmd {
 	return nil
 }
 func (m *model) panelMouse(v tea.MouseMsg) tea.Cmd {
-	if v.Action != tea.MouseActionPress {
+	if m.w < 38 || m.h < 10 || v.X < 0 || v.X >= m.w-1 || v.Action != tea.MouseActionPress {
 		return nil
 	}
 	p := m.page
@@ -204,12 +204,12 @@ func (m *model) panelMouse(v tea.MouseMsg) tea.Cmd {
 			return m.panelKey(tea.KeyMsg{Type: tea.KeyUp})
 		}
 	case tea.MouseButtonLeft:
-		if v.Y == 0 {
+		if v.Y == 0 && v.X >= m.w-8 && v.X < m.w-2 {
 			m.page = p.back
 			return nil
 		}
 		i := v.Y - 2 + p.top
-		if p.field == nil && i >= 0 && i < len(p.rows) && v.Y < m.h-2 {
+		if p.field == nil && i >= 0 && i < len(p.rows) && v.Y < m.h-2 && v.X < 2+ansi.StringWidth(simple(p.rows[i].label)) {
 			p.pick = i
 			return m.panelKey(tea.KeyMsg{Type: tea.KeyEnter})
 		}
@@ -225,7 +225,7 @@ func (m *model) showText(title, body string) *panel {
 	return p
 }
 func (m *model) detailRows(p *panel, body string) {
-	for _, s := range strings.Split(ansi.Hardwrap(simple(body), m.w-5, true), "\n") {
+	for _, s := range strings.Split(ansi.Hardwrap(simple(body), max(1, m.w-5), true), "\n") {
 		p.add(s, nil)
 	}
 }

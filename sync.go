@@ -13,7 +13,7 @@ type groupSync struct {
 }
 
 func (m *model) syncGroups() tea.Cmd {
-	if m.s == nil || m.syncing || m.hidden || m.menu || m.page != nil || m.help || m.zoom || m.loading || m.lastRead.IsZero() {
+	if m.s == nil || m.syncing || m.siteView != nil || m.hidden || m.menu || m.page != nil || m.help || m.zoom || m.loading || m.lastRead.IsZero() {
 		return nil
 	}
 	r := m.room()

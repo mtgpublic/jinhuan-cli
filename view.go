@@ -298,6 +298,9 @@ func (m *model) View() string {
 	if m.mode != "demo" && m.mode != "chat" {
 		return m.welcome()
 	}
+	if m.siteView != nil {
+		return m.sitePage()
+	}
 	if m.page != nil {
 		return m.panelView()
 	}

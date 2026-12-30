@@ -18,7 +18,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.5.0"
+const version = "0.6.0"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -36,6 +36,8 @@ type room struct {
 	since           int64
 }
 type model struct {
+	siteView                *siteScreen
+	siteGuide               bool
 	syncing                 bool
 	lastGroups, lastReceipt time.Time
 	menus
@@ -397,6 +399,12 @@ func (m *model) submit() tea.Cmd {
 }
 func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := raw.(type) {
+	case pageFrame:
+		return m, m.frameReady(v)
+	case pageTick:
+		if m.siteView == v.screen && v.screen.generation == v.generation && !v.screen.busy {
+			return m, m.siteInput()
+		}
 	case tea.WindowSizeMsg:
 		m.down = target{}
 		m.dragging = false
@@ -406,6 +414,10 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			m.input.Width = max(1, min(36, m.w-8))
 		}
 		m.input.SetCursor(m.input.Position())
+		if m.siteView != nil {
+			m.siteView.cols, m.siteView.rows = 0, 0
+			return m, m.siteInput()
+		}
 	case connected:
 		if v.err != nil {
 			m.mode = "start"
@@ -435,6 +447,11 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		if v.err != nil {
 			m.status = v.err.Error()
 			if errors.Is(v.err, errAccess) {
+				if m.siteView != nil {
+					old := m.siteView
+					m.siteView = nil
+					go old.cancel()
+				}
 				m.page = nil
 				m.contextID = 0
 				m.mention = false
@@ -563,9 +580,15 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 	case resumed:
 		m.hidden = false
 		m.status = string(v)
+		if m.siteView != nil {
+			return m, tea.Batch(tea.ClearScreen, m.siteInput())
+		}
 		return m, tea.ClearScreen
 	case tea.MouseMsg:
 		if !m.hidden && !m.pending {
+			if m.siteView != nil {
+				return m, m.siteMouse(v)
+			}
 			if m.page != nil {
 				return m, m.panelMouse(v)
 			}
@@ -645,6 +668,9 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			return tea.Quit
 		}
 		return nil
+	}
+	if m.siteView != nil {
+		return m.siteKey(k)
 	}
 	if m.pending {
 		return nil
@@ -772,6 +798,8 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 	}
 	if !m.typing && !k.Paste {
 		switch key {
+		case "w", "W":
+			return m.enterSite()
 		case "m", "M":
 			return m.mainMenu()
 		case "/":
@@ -965,6 +993,9 @@ func run() error {
 	m := newModel(ctx, site, mode)
 	m.cell = detectCell()
 	_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(terminalOutput{os.Stdout}), tea.WithFilter(validWindow)).Run()
+	if m.siteView != nil {
+		m.siteView.cancel()
+	}
 	if m.s != nil {
 		m.remember()
 		m.s.close()

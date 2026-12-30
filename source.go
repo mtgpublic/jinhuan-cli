@@ -1,0 +1,515 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	_ "embed"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"image"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/atotto/clipboard"
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/input"
+	"github.com/chromedp/cdproto/network"
+	"github.com/chromedp/cdproto/page"
+	cd "github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
+)
+
+//go:embed source_bridge.js
+var sourceBridge string
+
+type pageState struct {
+	Picker, Mask, Guide, Blocked bool
+	Group, Favorite              int
+}
+type siteScreen struct {
+	picker       *textinput.Model
+	group        int
+	ctx          context.Context
+	cancel       context.CancelFunc
+	w, h         int
+	shot         *picture
+	busy         bool
+	queue        []cd.Action[cd.Void]
+	status       string
+	ready        bool
+	cols, rows   int
+	generation   uint64
+	held         tea.MouseButton
+	lastClick    time.Time
+	lastX, lastY int
+	clicks       int64
+	notice       string
+}
+type pageFrame struct {
+	state  *pageState
+	screen *siteScreen
+	pic    *picture
+	err    error
+	w, h   int
+}
+type pageTick struct {
+	screen     *siteScreen
+	generation uint64
+}
+
+func (s *session) newScreen() *siteScreen {
+	parent, stop := cd.NewExecAllocator(s.ctx, cd.NoFirstRun, cd.NoDefaultBrowserCheck, cd.Flag("disable-sync", true), cd.Headless)
+	ctx, cancel := cd.NewContext(parent, cd.WithErrorf(func(string, ...any) {}))
+	return &siteScreen{ctx: ctx, cancel: func() { cancel(); stop() }}
+}
+func (s *session) siteStart(g int, mask, guide bool) []cd.Action[cd.Void] {
+	var steps []cd.Action[cd.Void]
+	steps = append(steps, cd.Func(func(ctx context.Context, t *cd.Target) error {
+		origin, _ := url.Parse(s.origin)
+		var sid string
+		if s.native != nil {
+			for _, c := range s.native.client.Jar.Cookies(origin) {
+				if c.Name == "sid" {
+					sid = c.Value
+				}
+			}
+		} else {
+			err := cd.Do(s.ctx, cd.Func(func(ctx context.Context, t *cd.Target) error {
+				cookies, e := cdp.Call(ctx, t, network.GetCookies, network.GetCookiesParams{URLs: []string{s.origin + "/"}})
+				if e != nil {
+					return e
+				}
+				for _, c := range cookies.Cookies {
+					if c.Name == "sid" {
+						sid = c.Value
+					}
+				}
+				return nil
+			}))
+			if err != nil {
+				return err
+			}
+		}
+		if sid == "" {
+			return errAccess
+		}
+		cookie := &network.CookieParam{Name: "sid", Value: sid, URL: s.origin + "/", HTTPOnly: true, Secure: origin.Scheme == "https", Path: "/"}
+		_, e := cdp.Call(ctx, t, network.SetCookies, network.SetCookiesParams{Cookies: []*network.CookieParam{cookie}})
+		return e
+	}))
+	steps = append(steps, cd.Func(func(ctx context.Context, t *cd.Target) error {
+		_, e := cdp.Call(ctx, t, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: fmt.Sprintf("%s(%q,%t,%t)", sourceBridge, s.origin, mask, guide)})
+		return e
+	}))
+	return append(steps, cd.Navigate(fmt.Sprintf("%s/chat/%d", s.origin, g)))
+}
+func (m *model) enterSite() tea.Cmd {
+	if m.s == nil {
+		return m.report(errors.New("请先登录再进入源站模式"))
+	}
+	if m.cell.w == 0 || m.blocks {
+		return m.report(errors.New("源站模式需使用 Sixel 终端"))
+	}
+	m.finish("")
+	m.down = target{}
+	m.siteView = m.s.newScreen()
+	return m.siteInput(m.s.siteStart(m.g, m.masked, m.siteGuide)...)
+}
+func (m *model) exitSite() tea.Cmd {
+	old := m.siteView
+	m.siteView = nil
+	m.lastGroups = time.Time{}
+	go old.cancel()
+	for i, g := range m.groups {
+		if g.ID == old.group && m.g != g.ID {
+			return tea.Batch(tea.ClearScreen, m.change(i))
+		}
+	}
+	return tea.ClearScreen
+}
+func (m *model) siteSize() (int, int) {
+	return min(1920, max(1, m.w-1)*m.cell.w), min(1200, max(1, m.h-1)*m.cell.h)
+}
+func (m *model) siteInput(actions ...cd.Action[cd.Void]) tea.Cmd {
+	p := m.siteView
+	if p == nil {
+		return nil
+	}
+	p.queue = append(p.queue, actions...)
+	if p.busy || m.hidden {
+		return nil
+	}
+	w, h := m.siteSize()
+	if w < 240 || h < 160 {
+		return nil
+	}
+	steps := p.queue
+	p.queue = nil
+	if w != p.w || h != p.h {
+		steps = append([]cd.Action[cd.Void]{cd.EmulateViewport(int64(w), int64(h))}, steps...)
+	}
+	p.busy = true
+	p.generation++
+	ready := p.ready
+	prev := p.shot
+	cell, cols, rows := m.cell, m.w-1, m.h-1
+	return func() tea.Msg {
+		result := pageFrame{screen: p, w: w, h: h}
+		ctx := p.ctx
+		if ready {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+		}
+		if len(steps) > 0 {
+			if e := cd.Do(ctx, steps...); e != nil {
+				result.err = e
+				return result
+			}
+		}
+		result.state, _ = cd.Run(ctx, cd.Evaluate[*pageState](`window.jhState?.() || null`))
+		data, e := cd.Run(ctx, cd.CaptureScreenshot())
+		if e != nil {
+			result.err = e
+			return result
+		}
+		if prev != nil && bytes.Equal(data, prev.frame) {
+			result.pic = prev
+			return result
+		}
+		im, _, e := image.Decode(bytes.NewReader(data))
+		result.err = e
+		if e == nil {
+			result.pic = &picture{img: im, frame: data}
+			// Quantize on the command worker to keep keyboard and mouse input responsive.
+			raster := result.pic.prepare(max(1, cols), max(1, rows), cell)
+			raster.encode(0, raster.pixels.Bounds().Dy())
+		}
+		return result
+	}
+}
+func (m *model) frameReady(f pageFrame) tea.Cmd {
+	p := m.siteView
+	if p == nil || p != f.screen {
+		return nil
+	}
+	p.busy = false
+	if errors.Is(f.err, noPicture) {
+		p.notice = "粘贴失败，请点群聊输入框并检查本机图片"
+		if p.picker != nil {
+			p.notice = "请填写本机文件绝对路径，最大 20 MB"
+		}
+	} else if f.err != nil {
+		p.status = "源站页面不可用，请检查 Edge / Chrome 或网络"
+		if !p.ready || p.ctx.Err() != nil {
+			return nil
+		}
+	} else {
+		if st := f.state; st != nil {
+			p.group = st.Group
+			m.siteGuide = st.Guide
+			if m.masked != st.Mask {
+				m.masked = st.Mask
+				m.book.Mask = st.Mask
+				m.shown = nil
+				m.draftShown = nil
+				m.remember()
+			}
+			if st.Favorite > 0 {
+				if st.Group == m.g && m.room().file == nil && m.input.Value() == "" {
+					id := st.Favorite
+					var data struct {
+						Media    []media
+						Body     string
+						Favorite struct {
+							ID      int
+							Version string
+						}
+					}
+					back := m.exitSite()
+					return tea.Batch(back, m.request("POST", fmt.Sprintf("/api/chat/favorites/%d/prepare", id), dict{"nonce": rand.Text()}, &data, func() tea.Cmd {
+						if data.Favorite.ID != id || data.Favorite.Version == "" {
+							return m.report(errors.New("收藏内容已变化"))
+						}
+						m.room().file = &attachment{source: &message{ID: id, Media: data.Media, Version: data.Favorite.Version, Body: data.Body, fixedCaption: true}}
+						return m.insert(data.Body)
+					}))
+				}
+				p.notice = "请先返回终端处理草稿，并核对群聊"
+			}
+			if st.Blocked {
+				p.notice = "已拦截图片路径，请删除路径后点击发图片"
+			}
+			if st.Picker && p.picker == nil {
+				field := textinput.New()
+				field.Focus()
+				field.SetCursorMode(textinput.CursorStatic)
+				p.picker = &field
+			}
+			if !st.Picker {
+				p.picker = nil
+			}
+		}
+		p.ready = true
+		p.w, p.h = f.w, f.h
+		p.shot = f.pic
+		p.status = ""
+	}
+	w, h := m.siteSize()
+	if len(p.queue) > 0 || w != f.w || h != f.h {
+		return m.siteInput()
+	}
+	generation := p.generation
+	return tea.Tick(350*time.Millisecond, func(time.Time) tea.Msg { return pageTick{p, generation} })
+}
+func (m *model) sitePage() string {
+	p := m.siteView
+	hint := muted("Ctrl+G  ·  源站群聊  ·  双击 Esc 隐藏")
+	if p.notice != "" {
+		hint = gold(p.notice)
+	}
+	if p.picker != nil {
+		p.picker.Width = max(5, m.w-43)
+		hint = "文件路径 " + p.picker.View() + "  Enter 上传  Esc 取消 " + gold(p.notice)
+	}
+	lines := []string{sky("[返回终端] ") + hint}
+	if p.status != "" {
+		lines = append(lines, gold(p.status))
+	}
+	w, h := m.siteSize()
+	p.cols, p.rows = 0, 0
+	if w < 240 || h < 160 {
+		lines = append(lines, " 请放大终端窗口")
+	} else if p.shot != nil && p.w == w && p.h == h && p.status == "" {
+		rows := m.reserve(p.shot, m.w-1, m.h-1)
+		p.cols, p.rows = p.shot.hd.cols, len(rows)
+		lines = append(lines, rows...)
+		m.paint(lines)
+	} else if p.status == "" {
+		lines = append(lines, " 正在加载源站群聊…")
+	}
+	return screen(lines, m.w, m.h)
+}
+func (m *model) siteMouse(v tea.MouseMsg) tea.Cmd {
+	p := m.siteView
+	if v.Y == 0 && v.X < 10 && v.Action == tea.MouseActionPress && v.Button == tea.MouseButtonLeft {
+		return m.exitSite()
+	}
+	if p.picker != nil {
+		return nil
+	}
+	outside := v.X < 0 || v.Y < 1 || v.X >= p.cols || v.Y > p.rows
+	if outside && (p.held == tea.MouseButtonNone || v.Action != tea.MouseActionRelease) {
+		return nil
+	}
+	x := min(float64(p.w-1), (float64(v.X)+.5)*float64(m.cell.w))
+	y := min(float64(p.h-1), (float64(v.Y)-.5)*float64(m.cell.h))
+	if outside {
+		x, y = -1, -1
+	}
+	q := input.DispatchMouseEventParams{X: x, Y: y}
+	if v.Ctrl {
+		q.Modifiers |= 2
+	}
+	if v.Alt {
+		q.Modifiers |= 1
+	}
+	if v.Shift {
+		q.Modifiers |= 8
+	}
+	switch {
+	case v.Button == tea.MouseButtonWheelUp || v.Button == tea.MouseButtonWheelDown:
+		q.Type = cd.MouseWheel
+		q.DeltaY = 96
+		if v.Button == tea.MouseButtonWheelUp {
+			q.DeltaY = -96
+		}
+	case v.Action == tea.MouseActionPress:
+		if v.Button != tea.MouseButtonLeft && v.Button != tea.MouseButtonRight {
+			return nil
+		}
+		p.held = v.Button
+		p.clicks = 1
+		if time.Since(p.lastClick) < 350*time.Millisecond && v.X == p.lastX && v.Y == p.lastY && v.Button == tea.MouseButtonLeft {
+			p.clicks = 2
+		}
+		p.lastClick, p.lastX, p.lastY = time.Now(), v.X, v.Y
+		q.Type = cd.MousePressed
+	case v.Action == tea.MouseActionRelease:
+		if p.held == tea.MouseButtonNone {
+			return nil
+		}
+		q.Type = cd.MouseReleased
+	case v.Action == tea.MouseActionMotion:
+		if p.held == tea.MouseButtonNone {
+			return nil
+		}
+		q.Type = cd.MouseMoved
+	default:
+		return nil
+	}
+	if p.held == tea.MouseButtonLeft {
+		q.Button = "left"
+		q.Buttons = 1
+	}
+	if p.held == tea.MouseButtonRight {
+		q.Button = "right"
+		q.Buttons = 2
+	}
+	if q.Type == cd.MouseReleased || q.Type == cd.MousePressed {
+		q.ClickCount = p.clicks
+	}
+	if q.Type == cd.MouseReleased {
+		p.held = tea.MouseButtonNone
+		q.Buttons = 0
+	}
+	return m.siteInput(cd.Func(func(ctx context.Context, t *cd.Target) error {
+		_, e := cdp.Call(ctx, t, input.DispatchMouseEvent, q)
+		return e
+	}))
+}
+
+func (m *model) sitePaste(text string, fromClipboard bool) tea.Cmd {
+	origin := m.s.origin
+	return m.siteInput(cd.Func(func(ctx context.Context, t *cd.Target) error {
+		var data []byte
+		var err error
+		if fromClipboard {
+			data, err = clipboardImage()
+			if errors.Is(err, noPicture) {
+				text, err = clipboard.ReadAll()
+			}
+			if err != nil {
+				return noPicture
+			}
+		}
+		if len(data) == 0 {
+			path, ok, e := pastedPath(text)
+			if e != nil {
+				return noPicture
+			}
+			if !ok {
+				if embeddedPath.MatchString(text) {
+					return noPicture
+				}
+				_, e := cdp.Call(ctx, t, input.InsertText, input.InsertTextParams{Text: text})
+				return e
+			}
+			data, err = localFile(path)
+			if err != nil {
+				return noPicture
+			}
+		}
+		if _, err = preparePaste(data); err != nil {
+			return noPicture
+		}
+		mime := http.DetectContentType(data)
+		script := fmt.Sprintf(`(()=>{if(location.origin!==%q)return false;
+ const el=document.activeElement.closest('.cm-compose [contenteditable=true],.cm-compose textarea');
+ if(!el)return false;
+ const dt=new DataTransfer(),type=%q;
+ dt.items.add(new File([Uint8Array.from(atob(%q),c=>c.charCodeAt(0))],'image.'+type.split('/')[1],{type}));
+ return !el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}))})()`, origin, mime, base64.StdEncoding.EncodeToString(data))
+		ok, e := cd.Evaluate[bool](script)(ctx, t)
+		if e != nil || !ok {
+			return noPicture
+		}
+		return nil
+	}))
+}
+func (m *model) siteKey(k tea.KeyMsg) tea.Cmd {
+	if k.Type == tea.KeyCtrlG {
+		return m.exitSite()
+	}
+	if !m.siteView.ready {
+		return nil
+	}
+	m.siteView.notice = ""
+	if field := m.siteView.picker; field != nil {
+		switch k.Type {
+		case tea.KeyEsc:
+			return m.chooseSiteFile("")
+		case tea.KeyEnter:
+			if field.Value() != "" {
+				return m.chooseSiteFile(field.Value())
+			}
+			return nil
+		default:
+			var cmd tea.Cmd
+			*field, cmd = field.Update(k)
+			return cmd
+		}
+	}
+	if k.Type == tea.KeyCtrlC {
+		return m.siteInput(cd.Func(func(ctx context.Context, t *cd.Target) error {
+			text, e := cd.Evaluate[string](`String(window.getSelection())`)(ctx, t)
+			if e != nil {
+				return e
+			}
+			if text != "" {
+				return clipboard.WriteAll(text)
+			}
+			return nil
+		}))
+	}
+	if k.Type == tea.KeyCtrlV {
+		return m.sitePaste("", true)
+	}
+	if k.Type == tea.KeyRunes && (k.Paste || len(k.Runes) > 1) {
+		return m.sitePaste(string(k.Runes), false)
+	}
+	key := k.String()
+	mapping := map[string]string{"up": kb.ArrowUp, "down": kb.ArrowDown, "left": kb.ArrowLeft, "right": kb.ArrowRight, "enter": kb.Enter, "esc": kb.Escape, "tab": kb.Tab, "backspace": kb.Backspace, "delete": kb.Delete, "home": kb.Home, "end": kb.End, "pgup": kb.PageUp, "pgdown": kb.PageDown}
+	if seq, ok := mapping[key]; ok {
+		return m.siteInput(cd.KeyEvent(seq))
+	}
+	if k.Type == tea.KeyRunes || k.Type == tea.KeySpace {
+		return m.siteInput(cd.KeyEvent(key))
+	}
+	if strings.HasPrefix(key, "ctrl+") && len(key) == 6 {
+		return m.siteInput(cd.KeyEvent(key[5:], cd.KeyModifiers(cd.ModifierCtrl)))
+	}
+	return nil
+}
+
+func (m *model) chooseSiteFile(raw string) tea.Cmd {
+	origin := m.s.origin
+	return m.siteInput(cd.Func(func(ctx context.Context, t *cd.Target) error {
+		if raw == "" {
+			_, e := cd.Evaluate[bool](`window.jhChoose(null)`)(ctx, t)
+			return e
+		}
+		path := strings.Trim(strings.TrimSpace(raw), "'\"")
+		if !filepath.IsAbs(path) || strings.HasPrefix(path, `\\`) || strings.HasPrefix(path, "//") {
+			return noPicture
+		}
+		st, e := os.Stat(path)
+		if e != nil || !st.Mode().IsRegular() || st.Size() < 1 || st.Size() > 20<<20 {
+			return noPicture
+		}
+		f, e := os.Open(path)
+		if e != nil {
+			return noPicture
+		}
+		defer f.Close()
+		b, e := io.ReadAll(io.LimitReader(f, 20<<20+1))
+		if e != nil || len(b) > 20<<20 {
+			return noPicture
+		}
+		script := fmt.Sprintf(`location.origin===%q && window.jhChoose(new File([Uint8Array.from(atob(%q),c=>c.charCodeAt(0))],%q,{type:%q}))`, origin, base64.StdEncoding.EncodeToString(b), filepath.Base(path), http.DetectContentType(b))
+		ok, e := cd.Evaluate[bool](script)(ctx, t)
+		if e != nil || !ok {
+			return noPicture
+		}
+		return nil
+	}))
+}

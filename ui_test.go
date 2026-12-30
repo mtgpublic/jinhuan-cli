@@ -205,3 +205,46 @@ func TestCompactComposer(t *testing.T) {
 		}
 	}
 }
+
+func TestClickableMenusAndBounds(t *testing.T) {
+	m := newModel(context.Background(), defaultSite, "start")
+	press := func(x, y int) {
+		m.View()
+		m.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, X: x, Y: y})
+	}
+	press((m.w-54)/2+2, (m.h-15)/2+6)
+	if m.mode != "demo" {
+		t.Fatal("demo button")
+	}
+	for _, wh := range [][2]int{{38, 10}, {90, 28}, {135, 40}} {
+		m.Update(tea.WindowSizeMsg{Width: wh[0], Height: wh[1]})
+		m.menu = true
+		_, n := m.menuPage()
+		top := (m.h-n-6)/2 + 3
+		first := m.g
+		press(0, top+1)
+		if first != m.g {
+			t.Fatal("outside menu changed group")
+		}
+		m.menu = true
+		press(m.w/2, top+1)
+		if m.menu || m.g != m.groups[1].ID {
+			t.Fatal("group row")
+		}
+		ran := false
+		m.confirm("确认操作", func() tea.Cmd { ran = true; return nil })
+		press(m.w-3, 3)
+		press(1, 0)
+		if ran || m.page == nil {
+			t.Fatal("empty space activated a button")
+		}
+		press(3, 3)
+		if !ran {
+			t.Fatal("confirmation missed")
+		}
+		press(m.w-5, 0)
+		if m.page != nil {
+			t.Fatal("return button missed")
+		}
+	}
+}

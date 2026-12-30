@@ -20,6 +20,9 @@ type resumed string
 const escapeInterval = 360 * time.Millisecond
 
 func (m *model) handleKey(k tea.KeyMsg) tea.Cmd {
+	if k.Type == tea.KeyCtrlC && m.siteView != nil && !m.hidden {
+		return m.siteKey(k)
+	}
 	if k.Type == tea.KeyCtrlC {
 		return tea.Quit
 	}

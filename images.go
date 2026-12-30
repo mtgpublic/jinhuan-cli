@@ -35,6 +35,7 @@ func imageInfo(img image.Image, format string, size int) string {
 }
 
 type picture struct {
+	frame         []byte
 	info          string
 	hd            *raster
 	url           string
