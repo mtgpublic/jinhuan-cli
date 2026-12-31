@@ -17,10 +17,11 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.17.8"
+const version = "0.18.0"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
+	dmOpened          bool
 	direction, oldest int
 	alertState
 	replyDraft      replyRef
@@ -38,6 +39,7 @@ type room struct {
 	since           int64
 }
 type model struct {
+	dmState
 	bridge            *chatBridge
 	sendUI            func(tea.Msg)
 	logo              titleRaster
@@ -86,12 +88,14 @@ type connected struct {
 }
 type tick time.Time
 type update struct {
+	firstDM, dmRead               int
 	serial                        int
 	h                             history
 	older, live, read, subscribed bool
 	err                           error
 }
 type posted struct {
+	thread   int
 	repeated bool
 	m        message
 	err      error
@@ -143,6 +147,15 @@ func (m *model) demo() {
 	}
 }
 func (m *model) room() *room {
+	if m.dm != nil {
+		if m.dmRooms == nil {
+			m.dmRooms = map[int]*room{}
+		}
+		if m.dmRooms[m.dm.PeerID] == nil {
+			m.dmRooms[m.dm.PeerID] = &room{}
+		}
+		return m.dmRooms[m.dm.PeerID]
+	}
 	if m.rooms[m.roomKey()] == nil {
 		m.rooms[m.roomKey()] = &room{}
 	}
@@ -200,6 +213,9 @@ func (m *model) refresh(before int) tea.Cmd {
 		return nil
 	}
 	m.loading = true
+	if m.dm != nil {
+		return m.refreshDM(before)
+	}
 	if m.bot {
 		return m.refreshBot(before)
 	}
@@ -302,14 +318,15 @@ func (m *model) change(i int) tea.Cmd {
 	m.typing = false
 	return m.switchRoom(m.groups[i].ID, false)
 }
-func (m *model) switchRoom(g int, bot bool) tea.Cmd {
+func (m *model) switchRoom(g int, bot bool) tea.Cmd { return m.switchConversation(g, bot, nil) }
+func (m *model) switchConversation(g int, bot bool, dm *dmThread) tea.Cmd {
 	if m.sending || m.pasting || m.pending {
 		return nil
 	}
 	m.finish("")
 	m.typing, m.mention, m.dragging = false, false, false
 	m.down = target{}
-	if m.g == g && m.bot == bot {
+	if m.g == g && m.bot == bot && m.dm == nil && dm == nil {
 		return nil
 	}
 	m.stopBridge()
@@ -319,7 +336,21 @@ func (m *model) switchRoom(g int, bot bool) tea.Cmd {
 	m.resizeAnchor = bodyLine{}
 	m.lastClick = bodyClick{}
 	m.focusID = 0
+	if m.dm != nil {
+		m.inboxAt = time.Time{}
+		// Keep drafts but release the old conversation transcript.
+		m.room().messages = nil
+		for key := range m.cache {
+			if strings.HasPrefix(key, "/api/dm/media/") {
+				delete(m.cache, key)
+			}
+		}
+	}
+	m.dm = dm
+	m.selection = nil
+	m.slash = nil
 	m.g, m.bot, m.botManage = g, bot, false
+	m.room().dmOpened = false
 	m.lastGroups = time.Time{}
 	m.room().direction, m.room().oldest = 0, 0
 	m.input.SetValue(m.room().draft)
@@ -339,7 +370,7 @@ func (m *model) switchRoom(g int, bot bool) tea.Cmd {
 		m.room().after = 0
 		m.room().since = 0
 		m.room().ahead = false
-		if !bot {
+		if !bot && dm == nil {
 			m.restore()
 		} else {
 			m.room().selected = 0
@@ -388,6 +419,11 @@ func (m *model) submit() tea.Cmd {
 	m.sending = true
 	m.status = "发送中…"
 	s, g, r, bot := m.s, m.g, m.room(), m.bot
+	var dest dmThread
+	private := m.dm != nil
+	if private {
+		dest = *m.dm
+	}
 	reply := r.reply
 	ref := r.draftRef()
 	id := 119450
@@ -407,6 +443,13 @@ func (m *model) submit() tea.Cmd {
 			}
 		}
 		if s != nil {
+			if private {
+				if draftFile != nil && draftFile.source != nil {
+					return posted{err: errors.New("私信不支持转发群聊附件")}
+				}
+				msg, thread, e := s.postDM(dest, text, reply, draftFile, file, "")
+				return posted{m: msg, thread: thread, err: e}
+			}
 			if draftFile != nil && draftFile.source != nil {
 				msg, e := s.postSavedTo(g, text, reply, *draftFile.source, bot)
 				return posted{m: msg, err: e}
@@ -453,6 +496,8 @@ func (m *model) submit() tea.Cmd {
 }
 func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := raw.(type) {
+	case dmSync:
+		return m, m.applyDMSync(v)
 	case chatRead:
 		m.readChat(v)
 		return m, nil
@@ -573,7 +618,7 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = "独立窗口已关闭，请退出后重新登录"
 			return m, nil
 		}
-		return m, tea.Batch(m.syncGroups(), m.refresh(0), later(650*time.Millisecond))
+		return m, tea.Batch(m.syncDM(), m.syncGroups(), m.refresh(0), later(650*time.Millisecond))
 	case update:
 		if v.serial != m.serial {
 			return m, nil
@@ -631,7 +676,14 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
-		if !v.older && !m.bot {
+		if m.dm != nil {
+			r.dmOpened = true
+			r.receipt = max(r.receipt, v.dmRead)
+			if v.firstDM > 0 {
+				r.selected = v.firstDM
+			}
+		}
+		if !v.older && !m.bot && m.dm == nil {
 			r.liveCounts(v.h.Items, v.h.Changed)
 		}
 		r.merge(v.h.Items)
@@ -660,6 +712,9 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		for _, patch := range v.h.Changed {
 			for i, msg := range r.messages {
 				if msg.ID == patch.ID {
+					if m.dm != nil && patch.Deleted && r.reply == msg.ID {
+						r.clearReply()
+					}
 					r.messages[i] = patch
 					break
 				}
@@ -673,7 +728,7 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		r.since = v.h.Now
 		m.lastRead = time.Now()
-		if v.h.More && len(v.h.Items) >= 100 {
+		if m.dm == nil && (v.h.More || v.h.MoreAfter) && len(v.h.Items) >= 100 {
 			m.lastRead = time.Time{}
 		}
 		return m, tea.Batch(m.images(), m.prefetchHistory())
@@ -695,6 +750,9 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		for u, p := range v.demoPics {
 			m.cache[u] = p
+		}
+		if v.thread > 0 && m.dm != nil {
+			m.dmSent(v.thread)
 		}
 		m.mergeSent(v.m)
 		if v.repeated {
@@ -1050,10 +1108,16 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 	if !m.typing && !k.Paste {
 		switch key {
 		case "w", "W":
+			if m.dm != nil {
+				return m.switchRoom(m.g, false)
+			}
 			return m.enterSite()
 		case "m", "M":
 			return m.shortcut("more")
 		case "f", "F":
+			if m.dm != nil {
+				return m.dmInbox()
+			}
 			return m.savedList("")
 		case "s", "S":
 			return m.shortcut("stickerList")
@@ -1214,7 +1278,7 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			return tea.Batch(cmd, candidate)
 		}
 	}
-	if key == "@" && !k.Paste {
+	if key == "@" && !k.Paste && m.dm == nil {
 		m.mention = true
 		m.pick = 0
 		return tea.Batch(cmd, m.fetchMembers())

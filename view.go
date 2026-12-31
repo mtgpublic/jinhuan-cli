@@ -266,7 +266,7 @@ func (m *model) messageLines(msg message, w, h int, selected bool) ([]string, ma
 		ref := *msg.Reply
 		if ref.ID > 0 && !ref.Deleted {
 			if src, ok := m.room().replySource(ref.ID); ok {
-				if src.Deleted || ref.Text == "" && !ref.Image && ref.Thumb == "" && ref.File == "" && !ref.Expired {
+				if m.dm != nil || src.Deleted || ref.Text == "" && !ref.Image && ref.Thumb == "" && ref.File == "" && !ref.Expired {
 					ref = reference(src)
 				}
 			}
@@ -592,6 +592,7 @@ func (m *model) View() string {
 	for len(lines) < h-footer {
 		lines = append(lines, "")
 	}
+	m.dmPreview(lines, m.feedTop())
 	m.overlay(lines, len(lines))
 	if h >= 16 {
 		lines = append(lines, line(strings.Repeat("─", w-1)))
@@ -663,6 +664,13 @@ func (m *model) header() string {
 	if !m.zoom {
 		type button struct{ label, action string }
 		var buttons []button
+		if m.s != nil {
+			label := "私信"
+			if _, n := m.dmUnread(); n > 0 {
+				label = fmt.Sprintf("私信 %d", n)
+			}
+			buttons = append(buttons, button{label, "dmInbox"})
+		}
 		if m.bridge != nil {
 			buttons = append(buttons, button{"MCP", "mcp"})
 		}
@@ -679,12 +687,27 @@ func (m *model) header() string {
 		}
 		for i := len(buttons) - 1; i >= 0; i-- {
 			item := buttons[i]
+			if item.action == "updateClient" && m.dm != nil && m.w < 64 {
+				continue
+			}
 			label := "[" + item.label + "]"
 			end := m.w - 1 - ansi.StringWidth(access)
 			x := end - ansi.StringWidth(label)
 			m.targets = append(m.targets, region{image.Rect(x, 0, end, 1), target{action: item.action}})
 			access = sky(label) + access
 		}
+	}
+	if m.dm != nil {
+		back := "[返回群聊]"
+		m.targets = append(m.targets, region{image.Rect(0, 0, ansi.StringWidth(back), 1), target{action: "dmBack"}})
+		name := m.dm.peer().label()
+		if name != m.dm.Username {
+			name += " @" + m.dm.Username
+		}
+		if m.dm.Muted != 0 {
+			name = "静音 " + name
+		}
+		return between(sky(back)+mint(" 私信 · "+simple(name)), access, m.w-1)
 	}
 	return m.chatHeading(g, badge, access)
 }

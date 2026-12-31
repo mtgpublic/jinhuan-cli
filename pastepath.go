@@ -92,7 +92,7 @@ func (m *model) stagePath(raw string, replace bool) (tea.Cmd, bool) {
 // CF_HDROP even when the clipboard has no text representation.
 type pathCandidate struct {
 	value, raw string
-	group      int
+	serial     int
 }
 
 func mediaSuffix(value string) string {
@@ -118,17 +118,18 @@ func (m *model) checkPastedPath() tea.Cmd {
 	if !imageSuffix.MatchString(strings.TrimRight(value, " \"'")) || (!embeddedPath.MatchString(value) && !strings.Contains(value, "/")) {
 		return nil
 	}
-	group := m.roomKey()
+	serial := m.serial
 	return tea.Tick(100*time.Millisecond, func(time.Time) tea.Msg {
 		raw := mediaSuffix(value)
 		if raw == "" {
 			raw, _ = clipboard.ReadAll()
 		}
-		return pathCandidate{value, raw, group}
+		return pathCandidate{value, raw, serial}
 	})
 }
 func (m *model) acceptCandidate(c pathCandidate) tea.Cmd {
-	if c.group != m.roomKey() || m.sending || m.pasting || m.pending || m.page != nil || m.menu || m.zoom || m.hidden || m.input.Value() != c.value {
+	serial := m.serial
+	if c.serial != serial || m.sending || m.pasting || m.pending || m.page != nil || m.menu || m.zoom || m.hidden || m.input.Value() != c.value {
 		return nil
 	}
 	raw := c.raw

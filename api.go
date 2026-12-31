@@ -87,7 +87,7 @@ func (m message) pics() []media {
 	return out
 }
 func safeImage(s string) bool {
-	return strings.HasPrefix(s, "/img/") && !strings.ContainsAny(s, "?#%\\") && !strings.Contains(s, "..")
+	return (strings.HasPrefix(s, "/img/") || strings.HasPrefix(s, "/api/dm/media/d/")) && !strings.ContainsAny(s, "?#%\\") && !strings.Contains(s, "..")
 }
 
 type history struct {
@@ -103,6 +103,7 @@ type history struct {
 var errAccess = errors.New("群聊访问权限已变化，请重新登录")
 
 type session struct {
+	self        user
 	cacheOrigin string
 	disk        *stickerDisk
 	manage      bool
@@ -184,6 +185,7 @@ func login(ctx context.Context, origin string, headless bool) (*session, []group
 		}
 		s.manage = list.Manage
 		s.account = data.User.Username
+		s.self = *data.User
 		ok = true
 		return s, list.Groups, nil
 	}

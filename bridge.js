@@ -51,7 +51,7 @@ async (origin, op, path, arg) => {
       const form = new FormData()
       form.set('file',blob,arg.name||(arg.video?'video':'image'))
       if(arg.name)form.set('as','file')
-      form.set('for','chat')
+      form.set('for',arg.dm?'dm':'chat')
       form.set('nonce',arg.nonce)
       const res = await fetch(path,{method:'POST',body:form,redirect:'error',signal:AbortSignal.timeout(35000)})
       const data = await res.json()

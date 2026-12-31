@@ -78,6 +78,7 @@ func passwordLogin(parent context.Context, site, name, password string) connecte
 	var me struct{ User user }
 	if s.call("GET", "/api/me", nil, &me) == nil {
 		s.account = me.User.Username
+		s.self = me.User
 	}
 	return connected{s, list.Groups, nil}
 }
@@ -134,7 +135,11 @@ func (s *session) httpCall(op, path string, arg, out any) error {
 		if isFile {
 			form.WriteField("as", "file")
 		}
-		form.WriteField("for", "chat")
+		if data["dm"] == true {
+			form.WriteField("for", "dm")
+		} else {
+			form.WriteField("for", "chat")
+		}
 		form.WriteField("nonce", data["nonce"].(string))
 		form.Close()
 		body, method, mime = &buf, "POST", form.FormDataContentType()

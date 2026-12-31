@@ -51,40 +51,52 @@ func (m *model) messageMenu(msg message, index int) tea.Cmd {
 	if strings.TrimSpace(msg.Body) != "" {
 		quick("+1 复读", "1")
 	}
-	p.add("表情回应", func() tea.Cmd { return m.emojiMenu(msg) })
-	p.add("短句回应", func() tea.Cmd { return m.shortReply(msg) })
-	if msg.canFavorite() {
-		if m.favoriteIDs[id] {
-			p.add("已收藏 · 查看收藏", func() tea.Cmd { return m.savedList("") })
-		} else {
-			p.add("收藏消息", func() tea.Cmd { return m.favoriteMessage(msg) })
+	if m.dm != nil {
+		if msg.Reply != nil {
+			p.add("跳到原消息", func() tea.Cmd { return m.jump(msg.Reply.ID) })
 		}
-	}
-	quick("@ 发送者", "a")
-	p.shortcuts["@"] = p.shortcuts["a"]
-	p.shortcuts["+"] = p.shortcuts["1"]
-	p.add("引用", func() tea.Cmd {
-		body := msg.Body
-		if body == "" {
-			body = "[图片]"
+		if msg.Body != "" {
+			p.add("查看全文", func() tea.Cmd { m.showText("私信全文", msg.Body); return nil })
 		}
-		name := strings.NewReplacer("\"", "", "[", "", "]", "").Replace(msg.User.label())
-		m.room().beginReply(msg)
-		return m.insert(fmt.Sprintf("[quote=\"%s, msg:%d\"]%.300s[/quote] ", name, id, body))
-	})
-	if strings.Contains(msg.Body, "@") && m.s != nil {
-		p.add("@ 已读情况", func() tea.Cmd { return m.readers(msg.ID) })
-	}
-	p.add("谁回应了", func() tea.Cmd { return m.related(msg, "reactions") })
-	p.add("查看回复", func() tea.Cmd { return m.related(msg, "replies") })
-	if msg.Reply != nil && msg.Reply.ID > 0 {
-		p.add("跳到原消息", func() tea.Cmd { return m.jump(msg.Reply.ID) })
-	}
-	if msg.hasPacket() {
-		p.add("查看红包", func() tea.Cmd { return m.openPacket(id) })
-	}
-	if msg.Body != "" {
-		p.add("查看全文", func() tea.Cmd { m.showText("消息全文", msg.Body); return nil })
+	} else {
+		if !msg.Mine && msg.User.Username != "" && m.s != nil {
+			p.add("私信 @"+msg.User.Username, func() tea.Cmd { return m.dmSearch(msg.User.Username) })
+		}
+		p.add("表情回应", func() tea.Cmd { return m.emojiMenu(msg) })
+		p.add("短句回应", func() tea.Cmd { return m.shortReply(msg) })
+		if msg.canFavorite() {
+			if m.favoriteIDs[id] {
+				p.add("已收藏 · 查看收藏", func() tea.Cmd { return m.savedList("") })
+			} else {
+				p.add("收藏消息", func() tea.Cmd { return m.favoriteMessage(msg) })
+			}
+		}
+		quick("@ 发送者", "a")
+		p.shortcuts["@"] = p.shortcuts["a"]
+		p.shortcuts["+"] = p.shortcuts["1"]
+		p.add("引用", func() tea.Cmd {
+			body := msg.Body
+			if body == "" {
+				body = "[图片]"
+			}
+			name := strings.NewReplacer("\"", "", "[", "", "]", "").Replace(msg.User.label())
+			m.room().beginReply(msg)
+			return m.insert(fmt.Sprintf("[quote=\"%s, msg:%d\"]%.300s[/quote] ", name, id, body))
+		})
+		if strings.Contains(msg.Body, "@") && m.s != nil {
+			p.add("@ 已读情况", func() tea.Cmd { return m.readers(msg.ID) })
+		}
+		p.add("谁回应了", func() tea.Cmd { return m.related(msg, "reactions") })
+		p.add("查看回复", func() tea.Cmd { return m.related(msg, "replies") })
+		if msg.Reply != nil && msg.Reply.ID > 0 {
+			p.add("跳到原消息", func() tea.Cmd { return m.jump(msg.Reply.ID) })
+		}
+		if msg.hasPacket() {
+			p.add("查看红包", func() tea.Cmd { return m.openPacket(id) })
+		}
+		if msg.Body != "" {
+			p.add("查看全文", func() tea.Cmd { m.showText("消息全文", msg.Body); return nil })
+		}
 	}
 	if pics := msg.pics(); len(pics) > 0 {
 		index = min(index, len(pics)-1)
@@ -102,7 +114,9 @@ func (m *model) messageMenu(msg message, index int) tea.Cmd {
 				label = "复制当前图片（已打码）"
 			}
 			p.add(label, func() tea.Cmd { return m.copyImage(msg, index, false) })
-			p.add(fmt.Sprintf("添加表情 · 第 %d 张", index+1), func() tea.Cmd { return m.addSticker(id, index, pic.U) })
+			if m.dm == nil {
+				p.add(fmt.Sprintf("添加表情 · 第 %d 张", index+1), func() tea.Cmd { return m.addSticker(id, index, pic.U) })
+			}
 		}
 		if pic.B == 0 && !msg.ViewOnly {
 			p.add("复制图片链接", func() tea.Cmd { return m.copyText(m.site + pic.U) })
@@ -116,6 +130,9 @@ func (m *model) messageMenu(msg message, index int) tea.Cmd {
 				}
 			}
 		}
+	}
+	if m.dm != nil {
+		return nil
 	}
 	if msg.Post != 0 {
 		p.add("查看帖子 · 网页", func() tea.Cmd { return m.webPage(fmt.Sprintf("/m/%d", msg.Post)) })
@@ -154,7 +171,7 @@ func (m *model) mutate(msg message, op, value string) tea.Cmd {
 		if out.Message.ID != msg.ID {
 			return m.report(fmt.Errorf("未收到消息回执"))
 		}
-		if op == "delete" {
+		if op == "delete" && m.dm == nil {
 			m.room().liveCounts(nil, []message{out.Message})
 		}
 		m.room().merge([]message{out.Message})
@@ -162,6 +179,13 @@ func (m *model) mutate(msg message, op, value string) tea.Cmd {
 			m.usedEmoji(value)
 		}
 		return m.finish("已更新")
+	}
+	if m.dm != nil {
+		if !msg.Mine || op != "edit" && op != "delete" {
+			return m.report(fmt.Errorf("私信不支持此操作"))
+		}
+		var data struct{ Message dmMessage }
+		return m.request(verb, fmt.Sprintf("/api/dm/messages/%d", msg.ID), body, &data, func() tea.Cmd { out.Message = m.dm.convert(m.s, data.Message); return apply() })
 	}
 	if m.s != nil {
 		return m.request(verb, path, body, &out, apply)

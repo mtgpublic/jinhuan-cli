@@ -45,9 +45,17 @@ func (m *model) sendFile() tea.Cmd {
 		if path == "" || strings.ContainsAny(name, "\r\n") {
 			return m.report(errors.New("路径无效"))
 		}
-		return m.confirm("发送文件到当前群？ "+name, func() tea.Cmd {
+		label := "发送文件到当前群？ "
+		var dest dmThread
+		private := m.dm != nil
+		if private {
+			dest = *m.dm
+			label = "私信文件给 @" + dest.Username + "？ "
+		}
+		return m.confirm(label+name, func() tea.Cmd {
 			s, g, bot := m.s, m.g, m.bot
 			var msg message
+			var thread int
 			return m.work(func() error {
 				f, e := os.Open(path)
 				if e != nil {
@@ -65,9 +73,16 @@ func (m *model) sendFile() tea.Cmd {
 				if len(b) == 0 || len(b) > 20<<20 {
 					return errors.New("文件为空或超过 20 MB")
 				}
-				msg, e = s.postFile(g, "", 0, b, name, bot)
+				if private {
+					msg, thread, e = s.postDM(dest, "", 0, nil, b, name)
+				} else {
+					msg, e = s.postFile(g, "", 0, b, name, bot)
+				}
 				return e
 			}, func() tea.Cmd {
+				if private {
+					m.dmSent(thread)
+				}
 				m.mergeSent(msg)
 				m.finish("文件已发送")
 				return m.images()

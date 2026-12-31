@@ -122,7 +122,9 @@ func (m *model) draftMenu() tea.Cmd {
 			if a.blur {
 				blur = "取消模糊"
 			}
-			q.add(blur, func() tea.Cmd { a.blur = !a.blur; return replace(files) })
+			if m.dm == nil {
+				q.add(blur, func() tea.Cmd { a.blur = !a.blur; return replace(files) })
+			}
 			if a.poster == nil && !strings.HasPrefix(string(a.data[:min(len(a.data), 3)]), "GIF") {
 				q.add("局部打码", func() tea.Cmd { return m.editImage(a, func() tea.Cmd { return replace(files) }) })
 			}
@@ -139,7 +141,7 @@ func (m *model) draftMenu() tea.Cmd {
 			return nil
 		})
 	}
-	if len(files) > 1 {
+	if len(files) > 1 && m.dm == nil {
 		all := true
 		for _, a := range files {
 			all = all && a.blur
@@ -170,21 +172,29 @@ func (m *model) draftMenu() tea.Cmd {
 	return nil
 }
 func (s *session) postAttachments(g int, body string, reply int, a *attachment, bot bool) (message, error) {
+	media, e := s.uploadAttachments(a, false)
+	if e != nil {
+		return message{}, e
+	}
+	return s.sendPayload(g, dict{"body": body, "reply_to": reply, "command_id": rand.Text(), "bot_space": bot, "media": media})
+}
+
+func (s *session) uploadAttachments(a *attachment, private bool) ([]dict, error) {
 	files := a.items()
 	if len(files) == 0 || len(files) > maxAttachments {
-		return message{}, errors.New("请选择 1 到 12 个附件")
+		return nil, errors.New("请选择 1 到 12 个附件")
 	}
 	for _, f := range files {
 		if f.savedSticker != nil {
 			if e := s.verifySticker(*f.savedSticker); e != nil {
-				return message{}, e
+				return nil, e
 			}
 		}
 	}
 	media := make([]dict, 0, len(files))
 	upload := func(data []byte, video bool) (string, error) {
 		var result uploadResult
-		e := s.call("upload", "/api/uploads", dict{"file": data, "video": video, "nonce": rand.Text()}, &result)
+		e := s.call("upload", "/api/uploads", dict{"file": data, "video": video, "dm": private, "nonce": rand.Text()}, &result)
 		if e == nil && result.Key == "" {
 			e = errors.New("未收到附件上传回执")
 		}
@@ -193,7 +203,7 @@ func (s *session) postAttachments(g int, body string, reply int, a *attachment, 
 	for _, f := range files {
 		key, e := upload(f.data, f.poster != nil)
 		if e != nil {
-			return message{}, e
+			return nil, e
 		}
 		item := dict{"key": key, "w": f.width, "h": f.height}
 		if f.blur {
@@ -205,18 +215,18 @@ func (s *session) postAttachments(g int, body string, reply int, a *attachment, 
 		if f.original != nil {
 			original, e := upload(f.original, false)
 			if e != nil {
-				return message{}, e
+				return nil, e
 			}
 			item["orig"] = original
 		}
 		if f.poster != nil {
 			poster, e := upload(f.poster, false)
 			if e != nil {
-				return message{}, e
+				return nil, e
 			}
 			item["kind"], item["poster"] = "v", poster
 		}
 		media = append(media, item)
 	}
-	return s.sendPayload(g, dict{"body": body, "reply_to": reply, "command_id": rand.Text(), "bot_space": bot, "media": media})
+	return media, nil
 }

@@ -81,7 +81,7 @@ func (m *model) remember() {
 	}
 	r := m.room()
 	p.Last = m.g
-	if i := r.current(); !m.bot && i >= 0 {
+	if i := r.current(); !m.bot && m.dm == nil && i >= 0 {
 		p.Rooms[m.g] = position{r.messages[i].ID, m.scroll}
 	}
 	data, e := json.Marshal(p)
@@ -111,7 +111,9 @@ func (m *model) mergeSent(msg message) {
 	} else if !m.readingHistory() {
 		r.selected = 0
 	}
-	r.liveCounts([]message{msg}, nil)
+	if m.dm == nil {
+		r.liveCounts([]message{msg}, nil)
+	}
 	r.merge([]message{msg})
 }
 

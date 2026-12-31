@@ -47,6 +47,11 @@ func (m *model) repeat(i int) tea.Cmd {
 		return nil
 	}
 	body := r.messages[i].Body
+	var dest dmThread
+	private := m.dm != nil
+	if private {
+		dest = *m.dm
+	}
 	s, g, bot, id := m.s, m.g, m.bot, r.messages[len(r.messages)-1].ID+1
 	m.sending = true
 	m.status = "正在 +1…"
@@ -54,6 +59,10 @@ func (m *model) repeat(i int) tea.Cmd {
 	return func() tea.Msg {
 		msg := message{ID: id, Body: body, Mine: true, CanEdit: true, CanDelete: true, User: user{Name: "晴川", Username: "me"}, Created: time.Now().Unix()}
 		var err error
+		if private {
+			msg, thread, e := s.postDM(dest, body, 0, nil, nil, "")
+			return posted{m: msg, thread: thread, err: e, repeated: true}
+		}
 		if s != nil {
 			msg, err = s.postFile(g, body, 0, nil, "", bot)
 		}
@@ -219,6 +228,23 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 		}
 		return m.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)})
 	}
+	if hit := m.hit(v.X, v.Y); hit.action == "dmPreview" {
+		if v.Button != tea.MouseButtonLeft {
+			return nil
+		}
+		if v.Action == tea.MouseActionPress {
+			m.down = hit
+			m.origin = image.Pt(v.X, v.Y)
+		} else if v.Action == tea.MouseActionRelease && m.down == hit {
+			m.down = target{}
+			for _, d := range m.inbox {
+				if d.ID == hit.id {
+					return m.openDM(d)
+				}
+			}
+		}
+		return nil
+	}
 	if m.selection != nil {
 		if handled, cmd := m.selectionMouse(v); handled {
 			return cmd
@@ -306,6 +332,10 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 				return m.shortcut(clicked.action)
 			case "title":
 				return m.titleMenu()
+			case "dmInbox":
+				return m.dmInbox()
+			case "dmBack":
+				return m.switchRoom(m.g, false)
 			case "mcp":
 				return m.bridgeMenu()
 			case "updateClient":

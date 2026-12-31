@@ -45,7 +45,7 @@ type chatRead struct {
 // Only the TUI event loop accesses the live message slice.
 func (m *model) readChat(q chatRead) {
 	defer close(q.result)
-	if m.bridge == nil || q.bridge != m.bridge || m.bridge.group != m.g || m.bot || m.hidden || m.mode != "chat" && m.mode != "demo" {
+	if m.bridge == nil || q.bridge != m.bridge || m.dm != nil || m.bridge.group != m.g || m.bot || m.hidden || m.mode != "chat" && m.mode != "demo" {
 		return
 	}
 	if m.s != nil && m.s.ctx != nil && m.s.ctx.Err() != nil {
@@ -134,7 +134,7 @@ func (m *model) bridgeMenu() tea.Cmd {
 	p := m.show("MCP · 本机只读")
 	if m.bridge == nil {
 		p.add("开启当前群只读共享", func() tea.Cmd {
-			if m.sendUI == nil || m.bot || m.hidden {
+			if m.dm != nil || m.sendUI == nil || m.bot || m.hidden {
 				return m.report(errors.New("当前无法共享"))
 			}
 			b, e := startBridge(m.g, m.sendUI)

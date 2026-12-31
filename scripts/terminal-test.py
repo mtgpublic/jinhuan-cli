@@ -1,6 +1,10 @@
 """Smoke-test the packaged Linux CLI with the disposable local site."""
 
 import fcntl
+import http.cookiejar
+import json
+import secrets
+import urllib.request
 import os
 import platform
 import pty
@@ -70,6 +74,22 @@ def choose(label, x=4):
     click(x, y)
 
 
+def seed_dm():
+    peer = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+    )
+    for path, payload in [
+        ("/api/auth/password-login", {"login": "testpeer", "password": "demo-local-pass"}),
+        ("/api/dm/users/702/messages", {"body": "右上角私信预览", "nonce": secrets.token_hex(16)}),
+    ]:
+        req = urllib.request.Request(site + path, json.dumps(payload).encode(),
+                                     {"Content-Type": "application/json", "Origin": site})
+        with peer.open(req, timeout=10) as response:
+            response.read()
+
+
+seed_dm()
 with tempfile.TemporaryDirectory() as config:
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 114, 0, 0))
@@ -85,6 +105,23 @@ with tempfile.TemporaryDirectory() as config:
             send("\r")
         send("testuser\r")
         send("demo-local-pass\r")
+        find("写点什么")
+        click(100, find("右上角私信预览"))
+        find("返回群聊")
+        find("右上角私信预览")
+        click(4, 1)
+        find("写点什么")
+        send("/dm")
+        send("\r")
+        choose("新私信")
+        send("fixture-703")
+        choose("[确认]")
+        choose("@fixture-703")
+        find("返回群聊")
+        send("i终端私信测试")
+        choose("[发送]", 110)
+        find("终端私信测试")
+        click(4, 1)
         find("写点什么")
         send("g")
         choose("测试群", 48)

@@ -13,10 +13,10 @@ import (
 // Ship the notes with the binary so manual replacements and offline starts
 // show the changes for the running version, even if another release exists.
 var releaseNotes = []string{
-	"本机配置与缓存逐次派生加密密钥",
-	"兼容旧数据，写回时升级格式",
-	"加强文件类型和大小检查",
-	"外部看图临时文件定时清理",
+	"点右上角私信或输入 /dm",
+	"搜索联系人，右键群消息发私信",
+	"支持回复、图片、编辑和撤回",
+	"点未读预览直达，静音不提醒",
 }
 
 // Only this release includes the retrospective. Future versions use releaseNotes alone.

@@ -21,6 +21,9 @@ type sticker struct {
 
 func (st sticker) path() string { return fmt.Sprintf("/api/chat/stickers/%d/%d", st.ID, st.Index) }
 func (m *model) addSticker(id, index int, u string) tea.Cmd {
+	if m.dm != nil {
+		return m.report(fmt.Errorf("私信图片不可加入群聊表情"))
+	}
 	if m.s == nil {
 		st := sticker{ID: id, Index: index, URL: u}
 		if !slices.Contains(m.stickers, st) {

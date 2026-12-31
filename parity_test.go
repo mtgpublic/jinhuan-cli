@@ -325,7 +325,7 @@ func TestPathDeliveredInPieces(t *testing.T) {
 	for _, ch := range "配文" + raw {
 		m.key(letter(string(ch)))
 	}
-	runCmd(t, m, m.acceptCandidate(pathCandidate{m.input.Value(), raw, m.g}))
+	runCmd(t, m, m.acceptCandidate(pathCandidate{m.input.Value(), raw, m.serial}))
 	if m.input.Value() != "配文" || m.room().file == nil {
 		t.Fatal(m.input.Value())
 	}
