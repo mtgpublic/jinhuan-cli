@@ -140,6 +140,12 @@ with tempfile.TemporaryDirectory() as config:
         send("\x1b")
         choose("[不同意]", 16)
         find("已投不同意")
+        send("\x1b[200~终端第一行\r\n\r\n多行末尾\x1b[201~")
+        assert find("多行末尾") - find("终端第一行") == 2
+        find("[发送]")
+        send("\r")
+        find("写点什么")
+        assert find("多行末尾") - find("终端第一行") == 2
         click(3, 36)
         choose("BOT 空间")
         find("返回群聊")

@@ -51,6 +51,8 @@ try {
   }
  }
  db.exec("INSERT INTO abyss_roulette_grants(group_id,user_id,match_id,expires_at,remaining) VALUES(8,706,lower(hex(randomblob(16))),unixepoch()+600,2)")
+ for(let day=1;day<=15;day++)db.prepare("INSERT OR IGNORE INTO site_activity_login_days VALUES(702,(unixepoch()+28800)/86400-?)").run(day)
+ db.exec("INSERT OR REPLACE INTO site_activity_chat_totals VALUES(702,252)")
  db.exec("UPDATE users SET role='gadmin' WHERE id=703")
  for(const title of TITLE_COLLECTION.filter(x=>x.enabled&&!x.limited&&!x.newcomer&&!x.commemorative).slice(0,4)){
   db.prepare('INSERT INTO instant_card_pools(title,owner_id,created_at,updated_at) VALUES(?,701,unixepoch(),unixepoch())').run(title.id)

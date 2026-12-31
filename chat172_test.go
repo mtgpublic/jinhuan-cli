@@ -150,15 +150,20 @@ func TestLocalAlerts(t *testing.T) {
 	if r.selected != first.ID || a.page != nil {
 		t.Fatal("one reply", r.selected)
 	}
-	for _, id := range []int{first.ID, at.ID} {
-		a.View()
-		runCmd(t, a, clickAt(a, findButton(t, a, "alert", id, 0)))
-		if r.selected != id || a.input.Value() != "保留草稿" {
-			t.Fatal("jump", id)
-		}
-		a.View()
-		runCmd(t, a, a.syncGroups())
+	a.View()
+	if len(r.alerts) != 1 || r.alerts[0].ID != at.ID {
+		t.Fatal("reply should clear without clicking the alert", r.alerts)
 	}
+	runCmd(t, a, a.syncGroups())
+	runCmd(t, a, clickAt(a, findButton(t, a, "alert", at.ID, 0)))
+	if r.selected != at.ID || a.input.Value() != "保留草稿" {
+		t.Fatal("jump failed")
+	}
+	a.View()
+	if len(r.alerts) != 0 {
+		t.Fatal("mention still counted", r.alerts)
+	}
+	runCmd(t, a, a.syncGroups())
 	second := post(b, "第二条回复", base.ID)
 	a.Update(update{serial: a.serial, read: true, h: history{Items: []message{second}}})
 	a.jump(base.ID)
@@ -178,18 +183,27 @@ func TestLocalAlerts(t *testing.T) {
 	a.lastGroups = time.Time{}
 	runCmd(t, a, a.syncGroups())
 	t.Log("rx", r.alerts)
-	for len(r.alerts) > 0 && r.alerts[0].Kind != "chat_rx" {
-		a.nextAlert(r.alerts[0].ID)
+	h, err := a.s.read(8, 0, 0, 0)
+	if err != nil {
+		t.Fatal(err)
 	}
+	r.merge(h.Items)
+	a.jump(base.ID)
 	a.View()
-	runCmd(t, a, clickAt(a, findButton(t, a, "alert", base.ID, 0)))
-	if r.selected != base.ID {
-		t.Fatal("reaction jump")
+	if len(r.openedRX) != 1 || r.openedRX[0].ID != base.ID {
+		t.Fatal("visible reaction not queued", r.alerts, a.View())
 	}
-	a.View()
+	a.latest()
 	runCmd(t, a, a.syncGroups())
 	if len(r.openedRX) != 0 {
 		t.Fatal(r.openedRX)
+	}
+	a.lastGroups = time.Time{}
+	runCmd(t, a, a.syncGroups())
+	for _, n := range r.alerts {
+		if n.Kind == "chat_rx" && n.ID == base.ID {
+			t.Fatal("acknowledged reaction returned", n)
+		}
 	}
 	runCmd(t, b, b.mutate(base, "boosts", "回应短句"))
 	a.lastGroups = time.Time{}
@@ -229,5 +243,38 @@ func TestAltVPasteWhileTyping(t *testing.T) {
 		if !m.typing || len(r.file.items()) != 2 || r.reply != r.messages[0].ID || m.input.Value() != "配文" || m.sending {
 			t.Fatal(kind, m.status)
 		}
+	}
+}
+
+func TestVisibleAlertsOnly(t *testing.T) {
+	m := newModel(context.Background(), defaultSite, "demo")
+	r := m.room()
+	r.messages = []message{{ID: 8, Mine: true, Body: strings.Repeat("内容\n", 35) + "结尾", Reactions: []reaction{{Emoji: "👍", Count: 1}}}, {ID: 9, Body: "下一条"}}
+	r.selected = 8
+	rx := chatAlert{ID: 8, Kind: "chat_rx", At: 10}
+	r.alerts = []chatAlert{rx, {ID: 9, Kind: "at", At: 11}}
+	m.scroll = 5
+	m.View()
+	if len(r.alerts) != 2 {
+		t.Fatal("reaction below viewport")
+	}
+	m.scroll = 0
+	m.help = true
+	m.View()
+	if len(r.alerts) != 2 {
+		t.Fatal("help obscures messages")
+	}
+	m.help = false
+	m.View()
+	if len(r.alerts) != 1 || len(r.openedRX) != 1 {
+		t.Fatal(r.alerts)
+	}
+	m.synced(groupSync{source: r, group: m.g, checked: true, alerts: []chatAlert{rx}, revision: 0})
+	if len(r.alerts) != 1 || r.alerts[0].ID != 9 {
+		t.Fatal("stale sync restored read alert", r.alerts)
+	}
+	m.synced(groupSync{source: r, group: m.g, checked: true, alerts: []chatAlert{rx, {ID: 8, Kind: "chat_rx", At: 15}}, revision: r.alertRevision})
+	if len(r.alerts) != 1 || r.alerts[0].At != 15 {
+		t.Fatal("later reaction suppressed", r.alerts)
 	}
 }

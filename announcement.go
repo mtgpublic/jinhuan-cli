@@ -13,10 +13,10 @@ import (
 // Ship the notes with the binary so manual replacements and offline starts
 // show the changes for the running version, even if another release exists.
 var releaseNotes = []string{
-	"群聊链接显示域名、标题和摘要",
-	"重登群聊可接着上次的位置读",
-	"图片直接看，视频点封面原位播",
-	"输入 /links 开关链接预览",
+	"多行粘贴和编辑保留换行与空行",
+	"Ctrl+J 换行，Enter 发送",
+	"地狱修罗可从群聊列表每日加入",
+	"看到回复、提及和回应自动减数",
 }
 
 // Only this release includes the retrospective. Future versions use releaseNotes alone.

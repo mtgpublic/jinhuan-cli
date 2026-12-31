@@ -19,6 +19,7 @@ type alertState struct {
 	dirtyAlerts   bool
 	alertRevision int
 	openedRX      []chatAlert
+	pendingSeen   map[int]bool
 }
 
 // Read the site's own relevance list. It handles anonymous aliases, edits,
@@ -78,20 +79,41 @@ func (a chatAlert) label() string {
 	}
 }
 
+// Only acknowledge rows the user could see. In particular, the sender
+// heading of a tall photo may be visible long before its reactions are.
+func (m *model) readVisibleAlerts() {
+	r := m.room()
+	if m.bot || m.dm != nil || m.mention || len(r.alerts) == 0 {
+		return
+	}
+	r.alerts = slices.DeleteFunc(r.alerts, func(a chatAlert) bool {
+		if !slices.Contains(m.hits, a.ID) {
+			return false
+		}
+		if a.Kind == "chat_rx" {
+			if !slices.ContainsFunc(m.targets, func(v region) bool {
+				return v.id == a.ID && (v.action == "boost" || strings.HasPrefix(v.action, "rx:"))
+			}) {
+				return false
+			}
+			r.openedRX = append(r.openedRX, a)
+		} else {
+			if r.pendingSeen == nil {
+				r.pendingSeen = map[int]bool{}
+			}
+			r.pendingSeen[a.ID] = true
+		}
+		r.alertRevision++
+		m.lastReceipt = time.Time{}
+		return true
+	})
+}
+
 func (m *model) nextAlert(id int) tea.Cmd {
 	r := m.room()
 	if m.bot || len(r.alerts) == 0 || r.alerts[0].ID != id {
 		return nil
 	}
-	a := r.alerts[0]
-	r.alerts = r.alerts[1:]
-	r.alertRevision++
-	if a.Kind == "chat_rx" {
-		r.openedRX = append(r.openedRX, a)
-	} else {
-		delete(r.seen, id)
-	}
-	m.lastReceipt = time.Time{}
 	return m.jump(id)
 }
 

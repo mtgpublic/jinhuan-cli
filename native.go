@@ -62,11 +62,7 @@ func passwordLogin(parent context.Context, site, name, password string) connecte
 		}
 		return connected{err: e}
 	}
-	var list struct {
-		Groups []group
-		Manage bool `json:"can_manage"`
-	}
-	e = s.call("GET", "/api/chat/groups", nil, &list)
+	list, e := s.groupsList()
 	if e != nil || len(list.Groups) == 0 {
 		s.close()
 		if e == nil {
@@ -165,7 +161,10 @@ func (s *session) httpCall(op, path string, arg, out any) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		if (resp.StatusCode == 401 || resp.StatusCode == 403) && strings.HasPrefix(path, "/api/chat/groups/") && op == "GET" {
+		if resp.StatusCode == 401 && strings.HasPrefix(path, "/api/chat/") {
+			return errLogin
+		}
+		if resp.StatusCode == 403 && strings.HasPrefix(path, "/api/chat/groups/") && op == "GET" {
 			return errAccess
 		}
 		var reason struct{ Error string }

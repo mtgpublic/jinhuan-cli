@@ -105,7 +105,7 @@ func TestExilePermissions(t *testing.T) {
 	m.dm = &dmThread{}
 	check(false, false)
 	m.dm = nil
-	m.groups[0].Abyss = &struct{}{}
+	m.groups[0].Abyss = &abyssInfo{}
 	check(false, false)
 	m.groups[0].Abyss = nil
 	grant.Expires = 1

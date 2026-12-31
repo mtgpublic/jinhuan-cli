@@ -1,11 +1,66 @@
 package main
 
 import (
+	"strings"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/rivo/uniseg"
 )
+
+// Bubbles textinput folds CR/LF into spaces. A Unicode line separator keeps
+// each break at one cursor position inside the editor. Only expose LF to
+// drafts, the renderer and the wire.
+type messageInput struct {
+	textinput.Model
+	multiline bool
+}
+
+var lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u2028", "\n", "\u2029", "\n")
+
+func encodeDraft(s string) string {
+	return strings.ReplaceAll(simple(lineBreaks.Replace(s)), "\n", "\u2028")
+}
+func (f *messageInput) SetValue(s string) {
+	if f.multiline {
+		s = encodeDraft(s)
+	}
+	f.Model.SetValue(s)
+}
+func (f messageInput) Value() string {
+	if !f.multiline {
+		return f.Model.Value()
+	}
+	return strings.ReplaceAll(f.Model.Value(), "\u2028", "\n")
+}
+func (f *messageInput) edit(k tea.KeyMsg, width int) tea.Cmd {
+	if f.multiline {
+		switch k.String() {
+		case "ctrl+j", "alt+enter":
+			k = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'\n'}, Paste: true}
+		case "up", "down":
+			rows, i := f.layout(width)
+			col := uniseg.StringWidth(string([]rune(rows[i].text)[:f.Position()-rows[i].start]))
+			if k.Type == tea.KeyUp {
+				i--
+			} else {
+				i++
+			}
+			if i >= 0 && i < len(rows) {
+				f.place(rows[i], col)
+			}
+			return nil
+		}
+		if k.Type == tea.KeyRunes {
+			k.Runes = []rune(encodeDraft(string(k.Runes)))
+		}
+	}
+	var cmd tea.Cmd
+	f.Model, cmd = f.Model.Update(k)
+	return cmd
+}
 
 func (m *model) draftHeight() int {
 	if m.h < 16 {
@@ -21,9 +76,9 @@ type draftRow struct {
 
 // Keep the existing single-message editor and wrap by grapheme for display.
 // The final empty row is needed when the cursor follows an exactly full line.
-func (m *model) wrappedDraft() ([]draftRow, int) {
-	value := simple(m.input.Value())
-	width := max(4, m.w-7)
+func (f messageInput) layout(width int) ([]draftRow, int) {
+	value := f.Value()
+	width = max(4, width)
 	rows := []draftRow{{}}
 	g := uniseg.NewGraphemes(value)
 	x, pos, current := 0, 0, 0
@@ -47,37 +102,48 @@ func (m *model) wrappedDraft() ([]draftRow, int) {
 		rows = append(rows, draftRow{start: pos})
 	}
 	for i, r := range rows {
-		if r.start <= m.input.Position() {
+		if r.start <= f.Position() {
 			current = i
 		}
 	}
-	first := max(0, current-m.draftHeight()+1)
-	return rows[first:min(first+m.draftHeight(), len(rows))], current - first
+	return rows, current
+}
+func (f messageInput) window(width, height int) ([]draftRow, int) {
+	rows, current := f.layout(width)
+	first := max(0, current-height+1)
+	return rows[first:min(first+height, len(rows))], current - first
 }
 
 var draftCursor = lipgloss.NewStyle().Reverse(true).Render
 
 func (m *model) draftRows() []string {
-	if m.draftHeight() == 1 {
-		return []string{m.draftLine()}
-	}
-	rows, current := m.wrappedDraft()
-	out := make([]string, m.draftHeight())
+	return m.input.render(m.w-7, m.draftHeight(), m.typing)
+}
+func (f messageInput) render(width, height int, typing bool) []string {
+	rows, current := f.window(width, height)
+	out := make([]string, height)
 	for i, r := range rows {
 		prefix := line("  │ ")
 		if i == 0 {
 			prefix = "  " + sky("› ")
+			if r.start > 0 {
+				prefix = "  " + sky("↑ ")
+			}
 		}
-		if m.input.Value() == "" {
-			out[i] = m.draftLine()
+		if i == 0 && f.Value() == "" {
+			if typing {
+				out[i] = "  " + mint("›") + " " + f.View()
+			} else {
+				out[i] = "  " + muted("› "+f.Placeholder)
+			}
 
 			break
 		}
-		if i != current || !m.typing {
+		if i != current || !typing {
 			out[i] = prefix + light(r.text)
 			continue
 		}
-		pos := m.input.Position() - r.start
+		pos := f.Position() - r.start
 		g := uniseg.NewGraphemes(r.text)
 		cursor := draftCursor(" ")
 		for g.Next() {
@@ -99,15 +165,14 @@ func (m *model) draftRows() []string {
 	return out
 }
 func (m *model) draftClick(x, y int) {
-	if m.draftHeight() == 1 {
-		return
-	}
-	rows, _ := m.wrappedDraft()
+	rows, _ := m.input.window(m.w-7, m.draftHeight())
 	if y >= len(rows) {
 		m.input.CursorEnd()
 		return
 	}
-	row := rows[y]
+	m.input.place(rows[y], x)
+}
+func (f *messageInput) place(row draftRow, x int) {
 	pos := row.start
 	g := uniseg.NewGraphemes(row.text)
 	for g.Next() {
@@ -117,5 +182,5 @@ func (m *model) draftClick(x, y int) {
 		x -= g.Width()
 		pos += utf8.RuneCountInString(g.Str())
 	}
-	m.input.SetCursor(pos)
+	f.SetCursor(pos)
 }

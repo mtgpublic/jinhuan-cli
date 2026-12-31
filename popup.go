@@ -21,6 +21,9 @@ func (m *model) panelHeight(p *panel) int {
 	h := min(max(7, m.h/2), max(6, len(p.rows)+4))
 	if p.field != nil {
 		h = 6
+		if p.field.multiline {
+			h = 7
+		}
 	}
 	if p.image != nil || p.previewKey != "" {
 		h = max(10, m.h*3/5)
@@ -81,22 +84,12 @@ func (m *model) panelView() string {
 		if m.popupFooter() > 2 {
 			lines = append(lines, m.draftRows()...)
 		} else {
-			lines = append(lines, m.draftLine())
+			lines = append(lines, m.input.render(m.w-7, 1, m.typing)[0])
 		}
 	}
 	m.paint(lines)
 	return screen(lines, m.w, m.h)
 }
-func (m *model) draftLine() string {
-	if m.typing {
-		return "  " + mint("›") + " " + m.input.View()
-	}
-	if m.input.Value() != "" {
-		return "  " + muted("› ") + light(simple(m.input.Value()))
-	}
-	return "  " + muted("› 写点什么…")
-}
-
 func (m *model) composerBar(y int, label string, popup bool) string {
 	w := m.w - 1
 	r := m.room()

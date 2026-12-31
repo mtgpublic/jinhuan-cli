@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-type position struct{ ID, Scroll, Tail int }
+type position struct{ ID, Scroll, Tail, Day int }
 type reading struct {
 	NoLinks                                bool
 	VideoPercent                           int `json:",omitempty"`
@@ -85,6 +85,10 @@ func (m *model) restore() {
 		if g.ID != m.g {
 			continue
 		}
+		if g.Abyss != nil && pos.Day != g.Abyss.Day {
+			pos = position{}
+			delete(m.book.Rooms, m.g)
+		}
 		r.receipt = max(r.receipt, g.LastRead)
 		// Legacy bookmarks have no tail. Preserve intentional scrollback.
 		if pos.ID == 0 || pos.Tail > 0 && r.receipt > pos.Tail {
@@ -107,8 +111,12 @@ func (m *model) remember() {
 			if p.Rooms == nil {
 				p.Rooms = map[int]position{}
 			}
+			day := 0
+			if g := m.abyssGroup(); g != nil {
+				day = g.Abyss.Day
+			}
 			p.Last = m.g
-			p.Rooms[m.g] = position{ID: r.messages[i].ID, Scroll: m.scroll, Tail: max(r.receipt, r.messages[len(r.messages)-1].ID)}
+			p.Rooms[m.g] = position{Day: day, ID: r.messages[i].ID, Scroll: m.scroll, Tail: max(r.receipt, r.messages[len(r.messages)-1].ID)}
 		}
 	}
 	if p.path == "" || m.memoryOnly {

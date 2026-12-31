@@ -115,7 +115,9 @@ func (m *model) groupMenu() string {
 			mark = " > "
 		}
 		state := ""
-		if g.ID == m.g {
+		if g.needsJoin || g.expired() {
+			state = "今日加入  "
+		} else if g.ID == m.g {
 			state = "当前  "
 		} else if g.Unread > 0 {
 			state = fmt.Sprintf("%d 未读  ", g.Unread)
@@ -407,6 +409,9 @@ func (m *model) feed(w, h, top int) []string {
 	r := m.room()
 	if len(r.messages) == 0 {
 		label := "还没有消息"
+		if g := m.abyssGroup(); g != nil && g.needsJoin {
+			label = "地狱修罗 · 按 g 选择今日加入"
+		}
 		if m.loading {
 			label = "正在同步消息…"
 		}
@@ -533,7 +538,7 @@ func (m *model) View() string {
 			"  m / e     群聊菜单 / 消息操作",
 			"  f / s     消息收藏 / 收藏的表情",
 			"  /         命令菜单 · /search 搜索 · /g 切换群聊",
-			"  i         输入文字，Enter 发送，Esc 回到浏览",
+			"  i         输入文字，Ctrl+J 换行，Enter 发送",
 			"  g         群聊菜单，数字直接进入，b/n 翻页",
 			"  j / k     选择下一条 / 上一条消息",
 			"  PgUp/Dn   翻页，B 遮罩图片",
@@ -606,6 +611,7 @@ func (m *model) View() string {
 	}
 	m.dmPreview(lines, m.feedTop())
 	m.overlay(lines, len(lines))
+	m.readVisibleAlerts()
 	if h >= 16 {
 		lines = append(lines, line(strings.Repeat("─", w-1)))
 	}

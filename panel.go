@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -26,7 +27,7 @@ type panel struct {
 	title      string
 	rows       []option
 	pick, top  int
-	field      *textinput.Model
+	field      *messageInput
 	submit     func(string) tea.Cmd
 	back       *panel
 	info       string
@@ -59,8 +60,14 @@ func (m *model) show(title string) *panel {
 }
 func (m *model) finish(info string) tea.Cmd { m.page = nil; m.status = info; return nil }
 func (m *model) ask(title, initial string, submit func(string) tea.Cmd) tea.Cmd {
+	return m.askField(title, initial, false, submit)
+}
+func (m *model) askField(title, initial string, multiline bool, submit func(string) tea.Cmd) tea.Cmd {
 	p := m.show(title)
-	f := textinput.New()
+	f := messageInput{Model: textinput.New(), multiline: multiline}
+	if multiline {
+		f.Prompt = ""
+	}
 	f.Focus()
 	f.SetCursorMode(textinput.CursorStatic)
 	f.SetValue(initial)
@@ -127,7 +134,11 @@ func (m *model) panelRows() []string {
 	if p.field != nil {
 		p.field.Width = w - 7
 		p.field.SetCursor(p.field.Position())
-		lines = append(lines, "", " "+p.field.View())
+		if p.field.multiline {
+			lines = append(lines, p.field.render(w-7, h-4, true)...)
+		} else {
+			lines = append(lines, "", " "+p.field.View())
+		}
 		hint = " [确认]   Enter 确认   Esc 返回"
 	} else {
 		n := h - 4
@@ -196,9 +207,13 @@ func (m *model) panelKey(k tea.KeyMsg) tea.Cmd {
 		if key == "enter" {
 			return p.submit(p.field.Value())
 		}
-		var cmd tea.Cmd
-		*p.field, cmd = p.field.Update(k)
-		return cmd
+		if key == "ctrl+v" {
+			var raw string
+			return m.work(func() error { var err error; raw, err = clipboard.ReadAll(); return err }, func() tea.Cmd {
+				return p.field.edit(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(raw), Paste: true}, m.w-7)
+			})
+		}
+		return p.field.edit(k, m.w-7)
 	}
 	switch key {
 	case "p":
@@ -302,6 +317,7 @@ func (m *model) detailRows(p *panel, body string) {
 	}
 }
 func (m *model) insert(text string) tea.Cmd {
+	text = lineBreaks.Replace(text)
 	m.page = nil
 	m.typing = true
 	v := []rune(m.input.Value())

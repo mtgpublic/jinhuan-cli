@@ -17,7 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.19.0"
+const version = "0.19.1"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -74,7 +74,7 @@ type model struct {
 	groups                                   []group
 	rooms                                    map[int]*room
 	g, choice, w, h                          int
-	input                                    textinput.Model
+	input                                    messageInput
 	status                                   string
 	menu, zoom, help, sending, loading, live bool
 	index, scroll, serial                    int
@@ -122,7 +122,7 @@ func newModel(ctx context.Context, site, mode string) *model {
 	t.Focus()
 	t.SetCursorMode(textinput.CursorStatic)
 	t.PlaceholderStyle = lipgloss.NewStyle().Foreground(secondary)
-	m := &model{ctx: ctx, site: site, mode: mode, input: t, w: 90, h: 28, rooms: map[int]*room{}, cache: map[string]*picture{}}
+	m := &model{ctx: ctx, site: site, mode: mode, input: messageInput{Model: t, multiline: true}, w: 90, h: 28, rooms: map[int]*room{}, cache: map[string]*picture{}}
 	if mode == "name" {
 		m.input.Placeholder = "输入尽欢登录名"
 	}
@@ -213,6 +213,9 @@ func (m *model) connect() tea.Cmd {
 }
 func later(d time.Duration) tea.Cmd { return tea.Tick(d, func(t time.Time) tea.Msg { return tick(t) }) }
 func (m *model) refresh(before int) tea.Cmd {
+	if g := m.abyssGroup(); g != nil && g.needsJoin {
+		return nil
+	}
 	if m.s == nil || m.loading {
 		return nil
 	}
@@ -329,6 +332,9 @@ func (m *model) switchConversation(g int, bot bool, dm *dmThread) tea.Cmd {
 	m.typing, m.mention, m.dragging = false, false, false
 	m.down = target{}
 	if m.g == g && m.bot == bot && m.dm == nil && dm == nil {
+		if a := m.abyssGroup(); a != nil && (a.needsJoin || a.expired()) {
+			return m.checkAbyss()
+		}
 		return nil
 	}
 	m.stopBridge()
@@ -378,9 +384,12 @@ func (m *model) switchConversation(g int, bot bool, dm *dmThread) tea.Cmd {
 			m.room().selected = 0
 		}
 	}
-	return tea.Batch(m.refresh(0), m.images())
+	return tea.Batch(m.enterHistory(), m.images())
 }
 func (m *model) submit() tea.Cmd {
+	if g := m.abyssGroup(); g != nil && (g.needsJoin || g.expired()) {
+		return m.checkAbyss()
+	}
 	text := strings.TrimSpace(m.input.Value())
 	draftFile := m.room().file
 	if (text == "" && draftFile == nil) || m.sending || m.pasting {
@@ -610,10 +619,13 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		m.g = v.groups[0].ID
 		m.openPositions()
 		m.applyTheme()
-		return m, tea.Batch(m.refresh(0), later(time.Second), m.preloadStickers(), m.s.readFavoriteIndex)
+		return m, tea.Batch(m.enterHistory(), later(time.Second), m.preloadStickers(), m.s.readFavoriteIndex)
 	case groupSync:
 		m.synced(v)
 	case tick:
+		if g := m.abyssGroup(); g != nil && !g.needsJoin && g.expired() && !m.pending && !m.sending && !m.pasting {
+			return m, tea.Batch(m.checkAbyss(), later(650*time.Millisecond))
+		}
 		m.remember()
 		if m.s != nil && m.s.ctx.Err() != nil {
 			m.stopBridge()
@@ -628,7 +640,7 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		m.loading = false
 		if v.err != nil {
 			m.status = v.err.Error()
-			if errors.Is(v.err, errAccess) {
+			if errors.Is(v.err, errAccess) || errors.Is(v.err, errLogin) {
 				m.stopBridge()
 				if m.siteView != nil {
 					old := m.siteView
@@ -651,6 +663,9 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			m.live = false
 			m.lastRead = time.Now()
 			m.hits = nil
+			if errors.Is(v.err, errAccess) && m.abyssGroup() != nil && !m.pending {
+				return m, m.inspectAbyss(true)
+			}
 			return m, nil
 		}
 		if !v.older {
@@ -870,7 +885,7 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.handleKey(v)
 	default:
 		var cmd tea.Cmd
-		m.input, cmd = m.input.Update(raw)
+		m.input.Model, cmd = m.input.Model.Update(raw)
 		return m, cmd
 	}
 	return m, nil
@@ -893,7 +908,7 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		if key == "enter" {
-			val := m.input.Value()
+			val := m.input.Model.Value()
 			if val == "" {
 				return nil
 			}
@@ -912,7 +927,7 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			return func() tea.Msg { return passwordLogin(ctx, site, name, val) }
 		}
 		var cmd tea.Cmd
-		m.input, cmd = m.input.Update(k)
+		m.input.Model, cmd = m.input.Model.Update(k)
 		return cmd
 	}
 	if m.mode == "signing" {
@@ -1240,6 +1255,9 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		m.index = 0
 		return m.latest()
 	case "up", "down":
+		if m.typing && strings.Contains(m.input.Value(), "\n") {
+			return m.input.edit(k, m.w-7)
+		}
 		m.resizeAnchor = bodyLine{}
 		m.focusID = 0
 		if i < 0 {
@@ -1301,14 +1319,10 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 	case "enter":
 		return m.submit()
 	}
-	if k.Type == tea.KeyRunes || k.Type == tea.KeySpace {
+	if k.Type == tea.KeyRunes || k.Type == tea.KeySpace || key == "ctrl+j" || key == "alt+enter" {
 		m.typing = true
 	}
-	if k.Type == tea.KeyRunes {
-		k.Runes = []rune(simple(string(k.Runes)))
-	}
-	var cmd tea.Cmd
-	m.input, cmd = m.input.Update(k)
+	cmd := m.input.edit(k, m.w-7)
 	if k.Type == tea.KeyRunes {
 		if candidate := m.checkPastedPath(); candidate != nil {
 			return tea.Batch(cmd, candidate)

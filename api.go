@@ -17,7 +17,8 @@ import (
 type group struct {
 	Latest          *struct{ ID int }
 	LastRead        int `json:"last_read"`
-	Abyss           *struct{}
+	Abyss           *abyssInfo
+	needsJoin       bool
 	Grant           *exileGrant `json:"roulette_grant"`
 	AtMe            int         `json:"at_me"`
 	RxMe            int         `json:"rx_me"`
@@ -120,7 +121,8 @@ type history struct {
 	Generation     string `json:"realtime_generation"`
 }
 
-var errAccess = errors.New("群聊访问权限已变化，请重新登录")
+var errAccess = errors.New("群聊访问权限已变化，请切换群聊")
+var errLogin = errors.New("登录已失效，请重新登录")
 
 type session struct {
 	self        user
@@ -186,11 +188,8 @@ func login(ctx context.Context, origin string, headless bool) (*session, []group
 		if data.User == nil {
 			continue
 		}
-		var list struct {
-			Groups []group
-			Manage bool `json:"can_manage"`
-		}
-		if err := s.call("GET", "/api/chat/groups", nil, &list); err != nil {
+		list, err := s.groupsList()
+		if err != nil {
 			return nil, nil, err
 		}
 		if len(list.Groups) == 0 {
@@ -224,7 +223,10 @@ func (s *session) call(op, path string, payload, out any) error {
 	if e != nil {
 		return errors.New("连接中断，请检查独立登录窗口和网络")
 	}
-	if (r.Status == 401 || r.Status == 403) && strings.HasPrefix(path, "/api/chat/groups/") && op == "GET" {
+	if r.Status == 401 && strings.HasPrefix(path, "/api/chat/") {
+		return errLogin
+	}
+	if r.Status == 403 && strings.HasPrefix(path, "/api/chat/groups/") && op == "GET" {
 		return errAccess
 	}
 	if r.Error != "" {

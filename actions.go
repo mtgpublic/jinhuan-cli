@@ -32,7 +32,7 @@ func (m *model) messageMenu(msg message, index int) tea.Cmd {
 	m.exileActions(p, msg)
 	if msg.Mine && msg.CanEdit {
 		p.add("编辑消息", func() tea.Cmd {
-			return m.ask("编辑消息", msg.Body, func(v string) tea.Cmd {
+			return m.askField("编辑消息", msg.Body, true, func(v string) tea.Cmd {
 				if strings.TrimSpace(v) == "" && len(msg.pics()) == 0 {
 					return m.report(fmt.Errorf("请填写正文"))
 				}
