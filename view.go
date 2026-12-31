@@ -321,6 +321,21 @@ func (m *model) messageLines(msg message, w, h int, selected bool) ([]string, ma
 		}
 		text(msg.Body[start:], start)
 	}
+	if v := msg.Exile; msg.System == "chat_exile" && v != nil && m.exileGroup() != nil {
+		summary := fmt.Sprintf("放逐投票 · 同意 %d/4 · 不同意 %d", v.Yes, v.No)
+		if ansi.StringWidth(summary) > w-7 {
+			summary = fmt.Sprintf("同意 %d/4 · 不同意 %d", v.Yes, v.No)
+		}
+		lines = append(lines, body+gold(summary))
+		for _, line := range strings.Split(ansi.Hardwrap(v.status(), w-6, true), "\n") {
+			lines = append(lines, body+muted(line))
+		}
+		if v.open() && v.Mine == nil {
+			x := len(bodyIndent)
+			links[len(lines)] = []region{{image.Rect(x, 0, x+6, 1), target{msg.ID, 0, "exileYes"}}, {image.Rect(x+8, 0, x+16, 1), target{msg.ID, 0, "exileNo"}}}
+			lines = append(lines, body+sky("[同意]  [不同意]"))
+		}
+	}
 	if msg.System == "chat_poll" || msg.System == "chat_rollcall" {
 		label, kind := "[参与投票]", "polls"
 		if msg.System == "chat_rollcall" {

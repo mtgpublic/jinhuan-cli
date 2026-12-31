@@ -74,22 +74,27 @@ def choose(label, x=4):
     click(x, y)
 
 
-def seed_dm():
-    peer = urllib.request.build_opener(
+def local_user(login):
+    client = urllib.request.build_opener(
         urllib.request.ProxyHandler({}),
         urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
     )
-    for path, payload in [
-        ("/api/auth/password-login", {"login": "testpeer", "password": "demo-local-pass"}),
-        ("/api/dm/users/702/messages", {"body": "右上角私信预览", "nonce": secrets.token_hex(16)}),
-    ]:
+
+    def post(path, payload):
         req = urllib.request.Request(site + path, json.dumps(payload).encode(),
                                      {"Content-Type": "application/json", "Origin": site})
-        with peer.open(req, timeout=10) as response:
-            response.read()
+        with client.open(req, timeout=10) as response:
+            return json.load(response)
+
+    post("/api/auth/password-login", {"login": login, "password": "demo-local-pass"})
+    return post
 
 
-seed_dm()
+peer = local_user("testpeer")
+peer("/api/dm/users/702/messages", {"body": "右上角私信预览", "nonce": secrets.token_hex(16)})
+target = local_user("voter705")
+msg = target("/api/chat/groups/8/messages", {"body": "终端投票目标", "command_id": secrets.token_hex(16)})
+peer("/api/chat/groups/8/exile", {"message_id": msg["message"]["id"]})
 with tempfile.TemporaryDirectory() as config:
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 114, 0, 0))
@@ -125,6 +130,8 @@ with tempfile.TemporaryDirectory() as config:
         find("写点什么")
         send("g")
         choose("测试群", 48)
+        choose("[不同意]", 16)
+        find("已投不同意")
         click(3, 36)
         choose("BOT 空间")
         find("返回群聊")

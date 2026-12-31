@@ -88,6 +88,9 @@ func (m *model) groupCommands(add func(string, string, func() tea.Cmd)) {
 	if m.dm == nil {
 		add("files", "群文件", func() tea.Cmd { return m.listGroup("files", "群文件", 0) })
 		add("members", "群成员 · 选择后 @", m.membersMenu)
+		if grant := m.activeGrant(); grant != nil {
+			add("exile", fmt.Sprintf("狱印放逐 · 选择群成员（剩 %d）", grant.Remaining), m.exileMembers)
+		}
 		add("notice", "群公告", func() tea.Cmd {
 			for _, g := range m.groups {
 				if g.ID == m.g {

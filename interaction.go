@@ -296,6 +296,8 @@ func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
 			switch clicked.action {
 			case "focus":
 				m.focusID = clicked.id
+			case "exileYes", "exileNo":
+				return m.voteExile(clicked.id, clicked.action == "exileYes")
 			case "packet":
 				return m.openPacket(clicked.id)
 			case "polls", "rollcalls":

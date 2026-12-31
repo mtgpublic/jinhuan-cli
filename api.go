@@ -15,8 +15,10 @@ import (
 )
 
 type group struct {
-	AtMe            int `json:"at_me"`
-	RxMe            int `json:"rx_me"`
+	Abyss           *struct{}
+	Grant           *exileGrant `json:"roulette_grant"`
+	AtMe            int         `json:"at_me"`
+	RxMe            int         `json:"rx_me"`
 	Pinned          bool
 	Notify          int `json:"notify_level"`
 	Online, Members int
@@ -29,7 +31,10 @@ type media struct {
 	U, K, N, V, O string
 	B, C          int
 }
-type user struct{ Name, Username string }
+type user struct {
+	Name, Username string
+	Owner          bool
+}
 
 func (u user) label() string {
 	if u.Name != "" {
@@ -48,6 +53,7 @@ type boost struct {
 	Mine           bool
 }
 type message struct {
+	Exile        *exileVote
 	ViewOnly     bool `json:"autumn_view_only"`
 	BotSpace     bool `json:"bot_space"`
 	fixedCaption bool

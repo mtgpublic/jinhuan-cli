@@ -44,12 +44,13 @@ try {
  for(let id=701;id<=710;id++){
   db.prepare("INSERT INTO users(id,username,kind,trust_level,is_admin,created_at,updated_at) VALUES(?,?,'user',2,?,unixepoch()-900000,unixepoch())").run(id,'fixture-'+id,Number(id===701))
   db.prepare('INSERT INTO chat_members(group_id,user_id,joined_at) VALUES(8,?,unixepoch()-600),(1,?,unixepoch()-600)').run(id,id)
-  if([702,703].includes(id)){
-   db.prepare("INSERT INTO identities(provider,subject,user_id,created_at) VALUES('password',?,?,unixepoch())").run(id===702?'testuser':'testpeer',id)
+  if([702,703,705,706,707,708].includes(id)){
+   db.prepare("INSERT INTO identities(provider,subject,user_id,created_at) VALUES('password',?,?,unixepoch())").run(id===702?'testuser':id===703?'testpeer':'voter'+id,id)
    db.prepare('INSERT INTO passwords VALUES(?,?,unixepoch())').run(id,await password.hashPassword('demo-local-pass',pepper))
    db.prepare('INSERT INTO coin52_wallets(user_id,balance,updated_at) VALUES(?,100000,unixepoch())').run(id)
   }
  }
+ db.exec("INSERT INTO abyss_roulette_grants(group_id,user_id,match_id,expires_at,remaining) VALUES(8,706,lower(hex(randomblob(16))),unixepoch()+600,2)")
  db.exec("UPDATE users SET role='gadmin' WHERE id=703")
  for(const title of TITLE_COLLECTION.filter(x=>x.enabled&&!x.limited&&!x.newcomer&&!x.commemorative).slice(0,4)){
   db.prepare('INSERT INTO instant_card_pools(title,owner_id,created_at,updated_at) VALUES(?,701,unixepoch(),unixepoch())').run(title.id)

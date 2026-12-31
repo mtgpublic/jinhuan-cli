@@ -29,6 +29,7 @@ func (m *model) messageMenu(msg message, index int) tea.Cmd {
 	if msg.Body != "" {
 		quick("复制全文", "c")
 	}
+	m.exileActions(p, msg)
 	if msg.Mine && msg.CanEdit {
 		p.add("编辑消息", func() tea.Cmd {
 			return m.ask("编辑消息", msg.Body, func(v string) tea.Cmd {
