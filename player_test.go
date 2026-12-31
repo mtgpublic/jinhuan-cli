@@ -275,3 +275,39 @@ func TestInlineVideoVisibility(t *testing.T) {
 		}
 	}
 }
+
+func TestInlineVideoThumbnailSize(t *testing.T) {
+	for _, cell := range []cellSize{{}, {8, 16}} {
+		m := newModel(context.Background(), defaultSite, "demo")
+		m.cell = cell
+		for _, size := range []int{0, 1, 2} {
+			m.size = size
+			for _, w := range []int{38, 110} {
+				photo := media{U: "/img/demo"}
+				video := media{U: photo.U, K: "v", V: "/img/clip"}
+				bounds := func(pic media, action string) [2]int {
+					links := map[int][]region{}
+					m.mediaRows(42, []media{pic}, w, 40, nil, links)
+					var dims [2]int
+					for _, row := range links {
+						for _, r := range row {
+							if r.action == action {
+								dims[0] = max(dims[0], r.Dx())
+								dims[1]++
+							}
+						}
+					}
+					return dims
+				}
+				want := bounds(photo, "photo")
+				cover := bounds(video, "inlineFrame")
+				m.player = &player{inline: &target{id: 42}, url: video.V, picture: m.cache[photo.U], ready: true}
+				playing := bounds(video, "inlineFrame")
+				m.player = nil
+				if want[0] == 0 || want[1] == 0 || cover != want || playing != want {
+					t.Fatalf("cell=%v size=%d width=%d image=%v cover=%v playing=%v", cell, size, w, want, cover, playing)
+				}
+			}
+		}
+	}
+}

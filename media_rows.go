@@ -32,7 +32,7 @@ func (m *model) mediaRows(id int, pics []media, w, h int, lines []string, links 
 		}
 		rows := []string{muted("[图片已遮罩 · 点击揭开]")}
 		if !covered {
-			rows = m.pictureRows(poster, pw, ph, !video)
+			rows = m.pictureRows(poster, pw, ph, !pic.animated())
 		}
 		width := 0
 		for _, row := range rows {

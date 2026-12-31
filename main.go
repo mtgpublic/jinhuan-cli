@@ -17,7 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.18.1"
+const version = "0.18.2"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {

@@ -13,10 +13,8 @@ import (
 // Ship the notes with the binary so manual replacements and offline starts
 // show the changes for the running version, even if another release exists.
 var releaseNotes = []string{
-	"群聊放逐投票可直接点同意或不同意",
-	"显示票数、截止时间和自己的选择",
-	"管理员右键群消息可发起放逐投票",
-	"持狱印右键或用 /exile 选人",
+	"视频封面与原位播放按图片尺寸缩放",
+	"点「大图」仍可放大查看",
 }
 
 // Only this release includes the retrospective. Future versions use releaseNotes alone.
