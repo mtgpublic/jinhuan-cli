@@ -139,7 +139,7 @@ func TestSixel(t *testing.T) {
 }
 func TestAbsoluteRows(t *testing.T) {
 	diff := []byte(ansi.CursorHomePosition + "\r名字\r\n\n正文\r\n" + ansi.CursorPosition(0, 4))
-	result := absoluteRows(diff)
+	result := new(terminalOutput).absoluteRows(diff)
 	for _, i := range []int{1, 3} {
 		if !bytes.Contains(result, []byte(fmt.Sprintf("\x1b[%d;1H\x1b[2K", i))) {
 			t.Fatal("missing cleared row", i)
@@ -276,5 +276,68 @@ func TestLatestPreservesDraft(t *testing.T) {
 		if m.room().selected != 0 || m.input.Value() != "未发送" || m.sending || m.room().reply != 119447 || m.room().file != f {
 			t.Fatal("latest changed draft")
 		}
+	}
+}
+
+// Exercise the real Sixel renderer and the changed-row format used by Bubble Tea.
+func TestVideoFrameReplacement(t *testing.T) {
+	m := newModel(context.Background(), defaultSite, "demo")
+	m.cell = cellSize{11, 23}
+	m.w, m.h = 92, 36
+	m.s = &session{}
+	pic := media{U: "/img/demo", K: "v", V: "/img/movie"}
+	m.room().messages = []message{{ID: 1, Media: []media{pic}, ReplyCount: 2}}
+	m.player = &player{inline: &target{id: 1}, url: pic.V, ready: true}
+	var output terminalOutput
+	previous := make([]string, m.h)
+	render := func(width int, red uint8) (string, string) {
+		t.Helper()
+		img := image.NewNRGBA(image.Rect(0, 0, width, 330))
+		for i := 0; i < len(img.Pix); i += 4 {
+			img.Pix[i] = red
+			img.Pix[i+3] = 255
+		}
+		m.player.picture = &picture{img: img}
+		lines := strings.Split(m.View(), "\n")
+		var diff strings.Builder
+		diff.WriteString(ansi.CursorHomePosition)
+		var graphic string
+		for i, row := range lines {
+			if row != previous[i] {
+				if start := strings.Index(row, "\x1b7\x1b["); start >= 0 {
+					graphic = row[start:]
+				}
+				diff.WriteString(row + ansi.EraseLineRight + "\r")
+			}
+			if i < len(lines)-1 {
+				diff.WriteByte('\n')
+			}
+		}
+		diff.WriteString(ansi.CursorPosition(0, len(lines)))
+		previous = lines
+		if graphic == "" {
+			t.Fatal("no new video pixels")
+		}
+		return string(output.absoluteRows([]byte(diff.String()))), graphic
+	}
+	first, _ := render(296, 12)
+	if !strings.Contains(first, "\x1b[2K") {
+		t.Fatal("initial paint must clear old content")
+	}
+	for i := 1; i <= 10; i++ {
+		out, pixels := render(296, uint8(20*i))
+		if out != "\x1b[?7l"+pixels+"\x1b[?7h" {
+			t.Fatalf("frame %d cleared or rewrote the bottom row: %.100q", i, out)
+		}
+	}
+	// Even a one-pixel resize within the same terminal cell needs cleanup.
+	resized, _ := render(298, 42)
+	if !strings.Contains(resized, "\x1b[2K") {
+		t.Fatal("stale pixels on resize")
+	}
+	output.absoluteRows([]byte(ansi.EraseEntireScreen))
+	reset, _ := render(298, 90)
+	if !strings.Contains(reset, "\x1b[2K") {
+		t.Fatal("screen reset was ignored")
 	}
 }

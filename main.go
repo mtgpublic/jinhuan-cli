@@ -17,7 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.18.3"
+const version = "0.18.4"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -1333,7 +1333,7 @@ func run() error {
 	m.cell, m.terminalDark = detectTerminal()
 	m.graphicsHint = needsGraphicsHint(m.cell, os.Getenv("JINHUAN_GRAPHICS"))
 	m.applyTheme()
-	program := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(terminalOutput{os.Stdout}), tea.WithFilter(validWindow))
+	program := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(&terminalOutput{File: os.Stdout}), tea.WithFilter(validWindow))
 	m.sendUI = program.Send
 	_, err = program.Run()
 	m.stopBridge()
