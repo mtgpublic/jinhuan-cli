@@ -46,6 +46,13 @@ type updateDownload struct {
 	err   error
 }
 type maintenance struct {
+	upgradedFrom, installedPath                  string
+	installedAsset                               releaseAsset
+	pendingWorkspace                             *handoff
+	handedOver, resumed, switching, switchWanted bool
+	progress                                     int
+	initialHistory                               *update
+	next                                         *successor
 	announcement                                 bool
 	noticeIndex                                  int
 	autoInstall, installing                      bool
@@ -165,6 +172,9 @@ func checkManifest(parent context.Context, current, endpoint string) releaseChec
 	return releaseCheck{release: &r}
 }
 func (r *releaseInfo) download(parent context.Context, current string) updateDownload {
+	return r.downloadProgress(parent, current, nil)
+}
+func (r *releaseInfo) downloadProgress(parent context.Context, current string, send func(tea.Msg)) updateDownload {
 	if !newer(r.Tag, current) || r.Prerelease || r.Draft {
 		return updateDownload{err: errors.New("版本不适用")}
 	}
@@ -179,10 +189,27 @@ func (r *releaseInfo) download(parent context.Context, current string) updateDow
 		return updateDownload{err: e}
 	}
 	defer body.Close()
-	data, e := io.ReadAll(io.LimitReader(body, a.Size+1))
+	var reader io.Reader = body
+	if send != nil {
+		var received int64
+		last := 0
+		reader = io.TeeReader(body, progressWriter(func(p []byte) (int, error) {
+			received += int64(len(p))
+			n := min(88, int(received*88/a.Size))
+			if n > last {
+				last = n
+				send(upgradeProgress(n))
+			}
+			return len(p), nil
+		}))
+	}
+	data, e := io.ReadAll(io.LimitReader(reader, a.Size+1))
 	return updateDownload{a, data, e}
 }
 
+type progressWriter func([]byte) (int, error)
+
+func (w progressWriter) Write(p []byte) (int, error) { return w(p) }
 func replaceBinary(path string, body io.Reader, a releaseAsset) error {
 	f, e := os.CreateTemp(filepath.Dir(path), ".jinhuan-update-*")
 	if e != nil {
@@ -211,7 +238,7 @@ func replaceBinary(path string, body io.Reader, a releaseAsset) error {
 		return os.Rename(f.Name(), path)
 	}
 	// Windows locks the running image until exit. Move it aside first.
-	backup := path + ".jinhuan-previous"
+	backup := path + ".jinhuan-previous-" + strconv.Itoa(os.Getpid())
 	if _, e = os.Lstat(backup); !errors.Is(e, os.ErrNotExist) {
 		return errors.New("旧版仍在使用，请关闭其他客户端后重试")
 	}
@@ -238,10 +265,26 @@ func removePrevious() {
 	if e != nil {
 		return
 	}
-	old := path + ".jinhuan-previous"
-	if st, e := os.Lstat(old); e == nil && st.Mode().IsRegular() {
-		if info, e := buildinfo.ReadFile(old); e == nil && info.Path == "github.com/"+project {
-			_ = os.Remove(old)
+	// Older processes may still be waiting for their successors.
+	dir := filepath.Dir(path)
+	entries, _ := os.ReadDir(dir)
+	prefix := filepath.Base(path) + ".jinhuan-previous"
+	for _, entry := range entries {
+		name := entry.Name()
+		if name != prefix {
+			suffix, ok := strings.CutPrefix(name, prefix+"-")
+			if !ok {
+				continue
+			}
+			if _, err := strconv.ParseUint(suffix, 10, 32); err != nil {
+				continue
+			}
+		}
+		old := filepath.Join(dir, name)
+		if st, e := os.Lstat(old); e == nil && st.Mode().IsRegular() {
+			if info, e := buildinfo.ReadFile(old); e == nil && info.Path == "github.com/"+project {
+				_ = os.Remove(old)
+			}
 		}
 	}
 }
@@ -303,9 +346,10 @@ func (m *model) downloadUpdate() tea.Cmd {
 	m.installing = true
 	m.updateError = nil
 	m.installFailed = false
-	r, ctx := m.release, m.ctx
+	m.progress = 0
+	r, ctx, send := m.release, m.ctx, m.sendUI
 	m.refreshUpdatePanel()
-	return func() tea.Msg { return r.download(ctx, version) }
+	return func() tea.Msg { return r.downloadProgress(ctx, version, send) }
 }
 func (m *model) finishUpdate(v updateDownload) {
 	if !m.installing {
@@ -324,6 +368,7 @@ func (m *model) installAt(path string, v updateDownload) {
 		e := replaceBinary(path, bytes.NewReader(v.data), v.asset)
 		m.updateError = e
 		if e == nil {
+			m.installedPath, m.installedAsset = path, v.asset
 			m.installed = true
 			m.installedTag = m.release.Tag
 			m.release = nil
@@ -335,7 +380,7 @@ func (m *model) installAt(path string, v updateDownload) {
 }
 func (m *model) updateResult() string {
 	if m.installed {
-		return "更新成功 · 请重启客户端启用 " + m.installedTag
+		return "已安装 " + m.installedTag + " · 等待切换"
 	}
 	if m.installFailed {
 		return "更新失败 · " + m.updateError.Error()
@@ -359,7 +404,7 @@ func (m *model) refreshUpdatePanel() {
 	p.rows = nil
 	p.info = ""
 	p.pick = 0
-	showNotes := func() tea.Cmd { m.showText("更新公告 · v"+version, announcementText()); return nil }
+	showNotes := func() tea.Cmd { m.showText("更新公告 · v"+version, m.announcementText()); return nil }
 	if m.installing || m.checking {
 		if m.installing {
 			p.info = "正在下载并校验，可返回聊天"
@@ -370,7 +415,7 @@ func (m *model) refreshUpdatePanel() {
 		p.add("查看本版更新公告", showNotes)
 		return
 	}
-	if m.updateError != nil {
+	if m.updateError != nil && !m.installed {
 		p.info = "检查失败 · " + m.updateError.Error()
 		if m.installFailed {
 			p.info = m.updateResult()
@@ -383,14 +428,14 @@ func (m *model) refreshUpdatePanel() {
 	switch {
 	case m.installed:
 		p.info = m.updateResult()
-		p.add("已下载并校验 "+m.installedTag, nil)
-		p.add("请退出并重新打开客户端", nil)
-		p.add("退出客户端", func() tea.Cmd {
-			return m.confirm("退出客户端？未发送的草稿会丢失", func() tea.Cmd { return tea.Quit })
-		})
+		if m.updateError != nil {
+			p.info = "无法启动新版，旧版仍可使用"
+		}
+		p.add("切换至 "+m.installedTag, func() tea.Cmd { m.switchWanted = true; return m.trySwitch() })
+		p.add("返回", m.backPanel)
 	case m.release != nil:
 		p.add("下载并安装 "+m.release.Tag, func() tea.Cmd {
-			return m.confirm("安装 "+m.release.Tag+"？下次启动生效", func() tea.Cmd {
+			return m.confirm("安装 "+m.release.Tag+"？校验后在当前窗口切换", func() tea.Cmd {
 				m.page = p
 				return m.downloadUpdate()
 			})
@@ -420,5 +465,5 @@ func (m *model) refreshUpdatePanel() {
 			return nil
 		})
 	})
-	m.detailRows(p, "GitHub · "+project+"\n启动时检查稳定版，开启自动安装后下载并校验 SHA-256，替换当前程序，下次启动生效。")
+	m.detailRows(p, "GitHub · "+project+"\n启动时检查稳定版，开启自动安装后下载并校验 SHA-256，在当前终端自动切换。")
 }

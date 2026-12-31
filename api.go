@@ -125,15 +125,16 @@ var errAccess = errors.New("群聊访问权限已变化，请切换群聊")
 var errLogin = errors.New("登录已失效，请重新登录")
 
 type session struct {
-	self        user
-	cacheOrigin string
-	disk        *stickerDisk
-	manage      bool
-	account     string
-	native      *nativeClient
-	ctx         context.Context
-	origin      string
-	close       func()
+	loginWarning string
+	self         user
+	cacheOrigin  string
+	disk         *stickerDisk
+	manage       bool
+	account      string
+	native       *nativeClient
+	ctx          context.Context
+	origin       string
+	close        func()
 }
 type response struct {
 	Status int

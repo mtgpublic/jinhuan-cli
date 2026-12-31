@@ -39,7 +39,17 @@ func (m *model) welcome() string {
 		if m.mode == "password" {
 			label = "密码 · " + simple(m.loginName)
 		}
-		lines = append(lines, start+mint(label)+"   "+muted(m.site), "", start+mint("> ")+m.input.View(), "", start+muted("Enter 继续    Esc 返回    登录信息仅在本次使用"))
+		lines = append(lines, start+mint(label)+"   "+muted(m.site), "", start+mint("> ")+m.input.View())
+		toggle := "[ ] 记住账号密码  Tab"
+		if m.rememberLogin {
+			toggle = "[x] 记住账号密码  Tab"
+		}
+		if m.memoryOnly {
+			toggle = "本次不保存"
+		} else {
+			m.targets = append(m.targets, region{image.Rect(len(start), len(lines), len(start)+ansi.StringWidth(toggle), len(lines)+1), target{action: "rememberLogin"}})
+		}
+		lines = append(lines, start+sky(toggle), start+muted("Enter 继续    Esc 返回"))
 	} else if m.mode == "signing" {
 		lines = append(lines, start+"正在登录…")
 	} else if m.mode == "login" {
@@ -54,7 +64,7 @@ func (m *model) welcome() string {
 			update = "4 更新中"
 		}
 		if m.installed {
-			update = "4 请重启"
+			update = "4 切换新版"
 		} else if m.installFailed {
 			update = "4 失败"
 		}
@@ -69,7 +79,7 @@ func (m *model) welcome() string {
 			mode = strings.Replace(mode, "不保存", "临时", 1)
 			switch {
 			case m.installed:
-				update = "4 重启"
+				update = "4 切换"
 			case m.installing:
 				update = "4 下载"
 			default:
@@ -512,6 +522,9 @@ func (m *model) View() string {
 		m.hits = nil
 		return screen([]string{"请放大终端窗口（至少 38 × 10）"}, w, h)
 	}
+	if m.switching || (m.installing && m.checkPanel != nil && m.page == m.checkPanel) {
+		return m.upgradeView()
+	}
 	if m.announcement {
 		return m.announcementView()
 	}
@@ -693,7 +706,7 @@ func (m *model) header() string {
 			buttons = append(buttons, button{"MCP", "mcp"})
 		}
 		if m.installed {
-			buttons = append(buttons, button{"更新成功·请重启", "updateClient"})
+			buttons = append(buttons, button{"已更新·待切换", "updateClient"})
 		} else if m.installFailed {
 			buttons = append(buttons, button{"更新失败·查看", "updateClient"})
 		} else if m.release != nil {

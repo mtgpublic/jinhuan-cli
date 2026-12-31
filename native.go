@@ -38,21 +38,7 @@ type uploadResult struct {
 }
 
 func passwordLogin(parent context.Context, site, name, password string) connected {
-	ctx, cancel := context.WithCancel(parent)
-	jar, _ := cookiejar.New(nil)
-	n := &nativeClient{client: &http.Client{Transport: route(ctx).clientTransport(), Jar: jar, Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
-	s := &session{ctx: ctx, origin: site, native: n, close: func() {
-		cancel()
-		n.mu.Lock()
-		defer n.mu.Unlock()
-		if n.stream != nil {
-			n.stream.Close()
-		}
-		n.client.CloseIdleConnections()
-		if n.dir != "" {
-			os.RemoveAll(n.dir)
-		}
-	}}
+	s := newNativeSession(parent, site)
 	var auth struct{ OK bool }
 	e := s.call("POST", "/api/auth/password-login", map[string]string{"login": name, "password": password}, &auth)
 	if e != nil || !auth.OK {
@@ -315,4 +301,23 @@ func (s *session) viewNative(path string) error {
 	// The system viewer needs a real file. Limit its lifetime even for long sessions.
 	time.AfterFunc(10*time.Minute, func() { _ = os.Remove(f.Name()) })
 	return nil
+}
+
+func newNativeSession(parent context.Context, site string) *session {
+	ctx, cancel := context.WithCancel(parent)
+	jar, _ := cookiejar.New(nil)
+	n := &nativeClient{client: &http.Client{Transport: route(ctx).clientTransport(), Jar: jar, Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	s := &session{ctx: ctx, origin: site, native: n, close: func() {
+		cancel()
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		if n.stream != nil {
+			n.stream.Close()
+		}
+		n.client.CloseIdleConnections()
+		if n.dir != "" {
+			os.RemoveAll(n.dir)
+		}
+	}}
+	return s
 }

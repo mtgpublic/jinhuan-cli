@@ -70,17 +70,16 @@ func TestUpdateAnnouncement(t *testing.T) {
 }
 
 func TestReleaseHistory(t *testing.T) {
-	if len(announcementSections("0.18.0")) != 1 {
+	if len(upgradeNotes("0.19.1", version)) != 1 {
 		t.Fatal("retrospective leaked into subsequent release")
 	}
-	if version != "0.17.3" {
-		return
-	}
+
 	m := newModel(context.Background(), defaultSite, "start")
 	m.announcement = true
 	m.w, m.h = 38, 10
-	pages := announcementSections(version)
-	if len(pages) != 10 {
+	m.upgradedFrom = "0.12.2"
+	pages := m.notes()
+	if len(pages) != 23 {
 		t.Fatal(len(pages))
 	}
 	for i, page := range pages {
@@ -101,12 +100,12 @@ func TestReleaseHistory(t *testing.T) {
 		}
 	}
 	m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelDown})
-	if m.noticeIndex != 9 {
+	if m.noticeIndex != len(pages)-1 {
 		t.Fatal(m.noticeIndex)
 	}
 	m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelUp})
 	m.Update(tea.KeyMsg{Type: tea.KeyUp})
-	if m.noticeIndex != 7 || !strings.Contains(announcementText(), "v0.13.0") {
+	if m.noticeIndex != len(pages)-3 || !strings.Contains(m.announcementText(), "v0.13.0") {
 		t.Fatal(m.noticeIndex)
 	}
 }

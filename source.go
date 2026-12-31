@@ -83,36 +83,46 @@ func (s *session) newScreen() *siteScreen {
 	}))
 	return &siteScreen{dialogs: dialogs, ctx: ctx, cancel: func() { cancel(); stop() }}
 }
-func (s *session) siteStart(g int, mask, guide bool) []cd.Action[cd.Void] {
-	var steps []cd.Action[cd.Void]
-	steps = append(steps, cd.Func(func(ctx context.Context, t *cd.Target) error {
-		origin, _ := url.Parse(s.origin)
-		var sid string
-		if s.native != nil {
-			for _, c := range s.native.client.Jar.Cookies(origin) {
+
+// Only the session created by this client is eligible for transfer.
+func (s *session) sessionID() (string, error) {
+	origin, _ := url.Parse(s.origin)
+	var sid string
+	if s.native != nil {
+		for _, c := range s.native.client.Jar.Cookies(origin) {
+			if c.Name == "sid" {
+				sid = c.Value
+			}
+		}
+	} else {
+		err := cd.Do(s.ctx, cd.Func(func(ctx context.Context, t *cd.Target) error {
+			cookies, e := cdp.Call(ctx, t, network.GetCookies, network.GetCookiesParams{URLs: []string{s.origin + "/"}})
+			if e != nil {
+				return e
+			}
+			for _, c := range cookies.Cookies {
 				if c.Name == "sid" {
 					sid = c.Value
 				}
 			}
-		} else {
-			err := cd.Do(s.ctx, cd.Func(func(ctx context.Context, t *cd.Target) error {
-				cookies, e := cdp.Call(ctx, t, network.GetCookies, network.GetCookiesParams{URLs: []string{s.origin + "/"}})
-				if e != nil {
-					return e
-				}
-				for _, c := range cookies.Cookies {
-					if c.Name == "sid" {
-						sid = c.Value
-					}
-				}
-				return nil
-			}))
-			if err != nil {
-				return err
-			}
+			return nil
+		}))
+		if err != nil {
+			return "", err
 		}
-		if sid == "" {
-			return errAccess
+	}
+	if sid == "" {
+		return "", errAccess
+	}
+	return sid, nil
+}
+func (s *session) siteStart(g int, mask, guide bool) []cd.Action[cd.Void] {
+	var steps []cd.Action[cd.Void]
+	steps = append(steps, cd.Func(func(ctx context.Context, t *cd.Target) error {
+		origin, _ := url.Parse(s.origin)
+		sid, err := s.sessionID()
+		if err != nil {
+			return err
 		}
 		cookie := &network.CookieParam{Name: "sid", Value: sid, URL: s.origin + "/", HTTPOnly: true, Secure: origin.Scheme == "https", Path: "/"}
 		_, e := cdp.Call(ctx, t, network.SetCookies, network.SetCookiesParams{Cookies: []*network.CookieParam{cookie}})

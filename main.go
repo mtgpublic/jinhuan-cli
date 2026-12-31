@@ -17,7 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.19.1"
+const version = "0.20.0"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -39,6 +39,7 @@ type room struct {
 	since           int64
 }
 type model struct {
+	loginPrefs
 	linkJobs int
 	dmState
 	bridge            *chatBridge
@@ -194,6 +195,9 @@ func (r *room) merge(list []message) {
 	sort.Slice(r.messages, func(i, j int) bool { return r.messages[i].ID < r.messages[j].ID })
 }
 func (m *model) Init() tea.Cmd {
+	if m.handedOver && m.announcement {
+		return nil
+	}
 	if m.announcement {
 		return m.checkUpdates()
 	}
@@ -506,6 +510,13 @@ func (m *model) submit() tea.Cmd {
 	}
 }
 func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
+	if m.switching {
+		switch raw.(type) {
+		case swapResult, tea.WindowSizeMsg:
+		default:
+			return m, nil
+		}
+	}
 	switch v := raw.(type) {
 	case dmSync:
 		return m, m.applyDMSync(v)
@@ -524,9 +535,34 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.refreshUpdatePanel()
 		return m, nil
+	case upgradeProgress:
+		if m.installing {
+			m.progress = int(v)
+		}
 	case updateDownload:
 		m.finishUpdate(v)
-		return m, nil
+		if m.installed {
+			m.switchWanted = true
+			return m, m.trySwitch()
+		}
+	case swapTick:
+		return m, m.trySwitch()
+	case swapResult:
+		if v.err != nil {
+			m.switching, m.switchWanted = false, false
+			m.updateError = v.err
+			m.status = "无法启动新版，旧版仍可用 · /update 重试"
+			m.refreshUpdatePanel()
+			if m.mode == "chat" {
+				m.loading, m.syncing, m.checkingDM = false, false, false
+				m.serial++
+				return m, later(time.Second)
+			}
+			return m, nil
+		}
+		m.next = v.child
+		m.progress = 100
+		return m, tea.Tick(350*time.Millisecond, func(time.Time) tea.Msg { return tea.Quit() })
 	case favoriteIndex:
 		if m.s == v.session && m.favoriteIDs == nil {
 			m.favoriteIDs = v.ids
@@ -612,12 +648,22 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 		m.mode = "chat"
 		m.graphicsHint = false
 		m.s = v.s
+		m.status = ""
 		if endpoint := os.Getenv("JINHUAN_STICKER_CACHE"); endpoint != "" {
 			m.s.cacheOrigin, _ = originOf(endpoint)
 		}
 		m.groups = v.groups
 		m.g = v.groups[0].ID
 		m.openPositions()
+		if h := m.pendingWorkspace; h != nil {
+			m.pendingWorkspace = nil
+			if h.Account == m.s.account && m.restoreWorkspace(h) != nil {
+				m.status = "已登录，无法恢复原会话草稿"
+			}
+		}
+		if v.s.loginWarning != "" {
+			m.status = v.s.loginWarning
+		}
 		m.applyTheme()
 		return m, tea.Batch(m.enterHistory(), later(time.Second), m.preloadStickers(), m.s.readFavoriteIndex)
 	case groupSync:
@@ -902,7 +948,13 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		return tea.Quit
 	}
 	if m.mode == "name" || m.mode == "password" {
+		if key == "tab" {
+			m.toggleLogin()
+			return nil
+		}
 		if key == "esc" {
+			m.loginPrefs = loginPrefs{}
+			m.status = ""
 			m.mode = "start"
 			m.resetInput()
 			return nil
@@ -919,12 +971,27 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 				m.input.Placeholder = "输入登录密码"
 				m.input.EchoMode = textinput.EchoPassword
 				m.input.EchoCharacter = '*'
+				if m.savedLogin.Name != "" && m.savedLogin.Name != m.loginName {
+					m.rememberLogin = false
+				}
+				if m.rememberLogin && m.loginName == m.savedLogin.Name {
+					m.input.Model.SetValue(m.savedLogin.Password)
+					m.input.CursorEnd()
+				}
 				return nil
 			}
 			m.mode = "signing"
 			m.resetInput()
 			name, site, ctx := m.loginName, m.site, m.ctx
-			return func() tea.Msg { return passwordLogin(ctx, site, name, val) }
+			save := m.rememberLogin && !m.memoryOnly
+			m.loginPrefs = loginPrefs{}
+			return func() tea.Msg {
+				c := passwordLogin(ctx, site, name, val)
+				if c.err == nil && save && saveLogin(site, loginPair{name, val}) != nil {
+					c.s.loginWarning = "登录成功，但系统凭据库不可用，未保存密码"
+				}
+				return c
+			}
 		}
 		var cmd tea.Cmd
 		m.input.Model, cmd = m.input.Model.Update(k)
@@ -962,6 +1029,7 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			}
 			m.status = ""
 			m.mode = "name"
+			m.loadLogin()
 			m.input.Placeholder = "输入尽欢登录名"
 			m.input.Width = max(1, min(36, m.w-8))
 		case "3":
@@ -1349,8 +1417,11 @@ func run() error {
 		return err
 	}
 	mode := "start"
+	handover := false
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "--handoff-v1":
+			handover = true
 		case "cache-server":
 			return serveStickers(site)
 		case "login", "chat":
@@ -1369,19 +1440,33 @@ func run() error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	removePrevious()
-	proxy := readProxy()
-	if proxy == blockedMode {
-		mode = "start"
-	}
-	m := newModel(networkContext(ctx, proxy), site, mode)
-	if proxy == blockedMode {
-		m.status = errProxyLocked.Error()
+	var m *model
+	if handover {
+		m, err = acceptHandoff(ctx, site)
+		if err != nil {
+			return err
+		}
+	} else {
+		removePrevious()
+		proxy := readProxy()
+		if proxy == blockedMode {
+			mode = "start"
+		}
+		m = newModel(networkContext(ctx, proxy), site, mode)
+		if proxy == blockedMode {
+			m.status = errProxyLocked.Error()
+		}
+		if mode == "name" {
+			m.loadLogin()
+		}
+		m.announcement = needsAnnouncement(mode)
+		if m.announcement {
+			m.upgradedFrom = lastAnnounced()
+		}
+		m.cell, m.terminalDark = detectTerminal()
+		m.graphicsHint = needsGraphicsHint(m.cell, os.Getenv("JINHUAN_GRAPHICS"))
 	}
 	m.autoInstall = autoEnabled()
-	m.announcement = needsAnnouncement(mode)
-	m.cell, m.terminalDark = detectTerminal()
-	m.graphicsHint = needsGraphicsHint(m.cell, os.Getenv("JINHUAN_GRAPHICS"))
 	m.applyTheme()
 	program := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(&terminalOutput{File: os.Stdout}), tea.WithFilter(validWindow))
 	m.sendUI = program.Send
@@ -1411,6 +1496,10 @@ func run() error {
 			return fmt.Errorf("清除未完成：%w", e)
 		}
 		fmt.Println("本机配置和表情缓存已清除。")
+	}
+	if m.next != nil {
+		cancel()
+		return m.next.activate()
 	}
 	if errors.Is(err, context.Canceled) {
 		return nil

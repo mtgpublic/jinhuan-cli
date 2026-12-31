@@ -136,6 +136,10 @@ func (m *model) openMessageAt(v tea.MouseMsg) tea.Cmd {
 }
 
 func (m *model) mouse(v tea.MouseMsg) tea.Cmd {
+	if (m.mode == "name" || m.mode == "password") && v.Action == tea.MouseActionPress && v.Button == tea.MouseButtonLeft && m.hit(v.X, v.Y).action == "rememberLogin" {
+		m.toggleLogin()
+		return nil
+	}
 	if m.mode == "start" && m.w >= 38 && m.h >= 10 && v.Action == tea.MouseActionPress && v.Button == tea.MouseButtonLeft {
 		if hit := m.hit(v.X, v.Y); hit.action != "" {
 			return m.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(hit.action)})

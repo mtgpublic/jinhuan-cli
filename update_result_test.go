@@ -67,12 +67,12 @@ func TestDirectUpdateFallback(t *testing.T) {
 				t.Fatal(m.View())
 			}
 		} else {
-			if !strings.Contains(m.View(), "请重启") || string(b) != "new" {
+			if !strings.Contains(m.View(), "切换") || string(b) != "new" {
 				t.Fatal(m.View())
 			}
 			m.updatesMenu()
 			m.key(tea.KeyMsg{Type: tea.KeyDown})
-			if !strings.Contains(m.View(), "请重启") || !strings.Contains(m.View(), "v9.9.9") {
+			if !strings.Contains(m.View(), "切换") || !strings.Contains(m.View(), "v9.9.9") {
 				t.Fatal(m.View())
 			}
 		}
