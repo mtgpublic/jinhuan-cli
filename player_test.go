@@ -300,6 +300,14 @@ func TestInlineVideoThumbnailSize(t *testing.T) {
 					return dims
 				}
 				want := bounds(photo, "photo")
+				m.book.VideoPercent = 50
+				small := bounds(video, "inlineFrame")
+				m.book.VideoPercent = 200
+				large := bounds(video, "inlineFrame")
+				if small[0] >= want[0] || large[0] <= want[0] || bounds(photo, "photo") != want {
+					t.Fatal(small, want, large)
+				}
+				m.book.VideoPercent = 0
 				cover := bounds(video, "inlineFrame")
 				m.player = &player{inline: &target{id: 42}, url: video.V, picture: m.cache[photo.U], ready: true}
 				playing := bounds(video, "inlineFrame")
@@ -309,5 +317,42 @@ func TestInlineVideoThumbnailSize(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestVideoScaleSettings(t *testing.T) {
+	testLocalDir(t)
+	open := func() *model {
+		m := newModel(context.Background(), defaultSite, "demo")
+		m.w, m.h = 38, 32
+		m.s = &session{account: "video-scale"}
+		m.openPositions()
+		return m
+	}
+	m := open()
+	m.input.SetValue("保留草稿")
+	m.openSlash("/video")
+	m.slashKey(tea.KeyMsg{Type: tea.KeyEnter})
+	choose(t, m, "75%")
+	if m.videoPercent() != 75 || m.input.Value() != "保留草稿" {
+		t.Fatal(m.View())
+	}
+	m.themeMenu()
+	choose(t, m, "视频缩放")
+	choose(t, m, "自定义")
+	for _, v := range []string{"24", "201", "abc"} {
+		fieldClick(t, m, v)
+		if m.page == nil || m.videoPercent() != 75 {
+			t.Fatal(v, m.View())
+		}
+	}
+	fieldClick(t, m, "137%")
+	if m.videoPercent() != 137 || open().videoPercent() != 137 {
+		t.Fatal(m.View())
+	}
+	m.videoMenu()
+	choose(t, m, "100%")
+	if open().videoPercent() != 100 {
+		t.Fatal("reset")
 	}
 }

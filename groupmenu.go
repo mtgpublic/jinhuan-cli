@@ -122,6 +122,7 @@ func (m *model) groupCommands(add func(string, string, func() tea.Cmd)) {
 		add("export", "导出已加载消息", m.export)
 	}
 	add("title", "聊天标题 · 文字与图标   /title", m.titleMenu)
+	add("video", "视频缩放   /video", m.videoMenu)
 	add("theme", "界面配色与消息位置   /theme", m.themeMenu)
 	add("b", "切换图片遮罩   B", func() tea.Cmd { m.finish(""); return m.toggleMask() })
 	add("latest", "回到最新消息", func() tea.Cmd { m.finish(""); return m.latest() })

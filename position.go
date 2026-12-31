@@ -13,6 +13,7 @@ import (
 
 type position struct{ ID, Scroll int }
 type reading struct {
+	VideoPercent                           int `json:",omitempty"`
 	OwnLeft, ClassicColors                 bool
 	Title                                  titleSettings
 	Theme                                  string

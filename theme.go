@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -103,6 +104,47 @@ func (m *model) themeMenu() tea.Cmd {
 	for _, option := range []struct{ key, label string }{{"", "跟随终端"}, {"dark", "深色背景"}, {"light", "浅色背景"}} {
 		add(option.label, m.book.Theme == option.key, func() { m.book.Theme = option.key; m.applyTheme() })
 	}
+	p.add(fmt.Sprintf("视频缩放 · %d%%", m.videoPercent()), m.videoMenu)
 	p.info = "位置、配色和背景可分别选择"
+	return nil
+}
+
+func (m *model) videoPercent() int {
+	if n := m.book.VideoPercent; n >= 25 && n <= 200 {
+		return n
+	}
+	return 100
+}
+
+func (m *model) videoMenu() tea.Cmd {
+	current := m.videoPercent()
+	p := m.show(fmt.Sprintf("视频缩放 · 当前 %d%%", current))
+	p.info = "以图片缩略图为基准"
+	apply := func(n int) tea.Cmd {
+		if n < 25 || n > 200 {
+			return m.report(fmt.Errorf("请输入 25 到 200 之间的整数"))
+		}
+		m.book.VideoPercent = n
+		m.remember()
+		m.finish(fmt.Sprintf("视频缩放 · %d%%", n))
+		return tea.ClearScreen
+	}
+	for _, n := range []int{50, 75, 100, 125, 150, 200} {
+		label := strconv.Itoa(n) + "%"
+		if n == 100 {
+			label += " · 跟随图片"
+		}
+		if n == current {
+			label += "  ✓"
+		}
+		p.add(label, func() tea.Cmd { return apply(n) })
+	}
+	p.add("自定义 · 25% 到 200%", func() tea.Cmd {
+		return m.ask("视频缩放百分比 · 25 到 200", "", func(raw string) tea.Cmd {
+			raw = strings.TrimSpace(raw)
+			n, _ := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(raw, "%"), "％")))
+			return apply(n)
+		})
+	})
 	return nil
 }

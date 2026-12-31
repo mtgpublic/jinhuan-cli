@@ -13,8 +13,9 @@ import (
 // Ship the notes with the binary so manual replacements and offline starts
 // show the changes for the running version, even if another release exists.
 var releaseNotes = []string{
-	"视频封面与原位播放按图片尺寸缩放",
-	"点「大图」仍可放大查看",
+ "输入 /video 调整聊天视频大小",
+ "默认 100%，跟随图片缩略图",
+ "可自定义 25% 到 200%",
 }
 
 // Only this release includes the retrospective. Future versions use releaseNotes alone.

@@ -137,9 +137,9 @@ func (m *model) photo(pic media, w, h int) []string {
 	if pic.B != 0 {
 		return []string{muted("已模糊 · 请在网站查看")}
 	}
-	return m.pictureRows(m.displayPicture(pic), w, h, false)
+	return m.pictureRows(m.displayPicture(pic), w, h, 1)
 }
-func (m *model) pictureRows(p *picture, w, h int, half bool) []string {
+func (m *model) pictureRows(p *picture, w, h int, factor float64) []string {
 	if p == nil {
 		return []string{muted("图片 · 选中查看")}
 	}
@@ -150,15 +150,9 @@ func (m *model) pictureRows(p *picture, w, h int, half bool) []string {
 		return []string{muted("正在读取图片…")}
 	}
 	if m.cell.w > 0 && !m.blocks {
-		if half {
-			return m.reserveRaster(p.scaledRaster(w, h, m.cell, 0.5))
-		}
-		return m.reserve(p, w, h)
+		return m.reserveRaster(p.scaledRaster(w, h, m.cell, factor))
 	}
-	if half {
-		return p.scaledLines(w, h, 0.5)
-	}
-	return p.lines(w, h)
+	return p.scaledLines(w, h, factor)
 }
 func messageTime(sent, now time.Time) string {
 	sent = sent.In(now.Location())
