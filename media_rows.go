@@ -8,10 +8,14 @@ import (
 // Place each thumbnail at its natural cell width. Video controls stay next
 // to their own frame and split the strip without reordering attachments.
 func (m *model) mediaRows(id int, pics []media, w, h int, lines []string, links map[int][]region) []string {
+	return m.mediaRowsAt(id, pics, 0, w, h, lines, links)
+}
+func (m *model) mediaRowsAt(id int, pics []media, offset, w, h int, lines []string, links map[int][]region) []string {
 	pw, ph := m.previewBounds(w-4, h)
 	left := len(bodyIndent)
 	x, top := left, len(lines)
-	for idx, pic := range pics {
+	for n, pic := range pics {
+		idx := offset + n
 		covered := m.covered(id, idx)
 		video := !covered && pic.playURL() != ""
 		var playing *player
@@ -39,6 +43,13 @@ func (m *model) mediaRows(id int, pics []media, w, h int, lines []string, links 
 				scale *= float64(m.videoPercent()) / 100
 			}
 			rows = m.pictureRows(poster, pw, ph, scale)
+			if pic.linked && poster != nil && poster.err != nil {
+				label := "图片暂不可用"
+				if video {
+					label = "封面暂不可用 · 可尝试播放"
+				}
+				rows = []string{muted(label)}
+			}
 		}
 		width := 0
 		for _, row := range rows {

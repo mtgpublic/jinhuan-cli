@@ -33,8 +33,8 @@ func (m *model) copyImage(msg message, index int, original bool) tea.Cmd {
 	return m.work(func() error {
 		im := demo
 		if s != nil {
-			var b []byte
-			if err := s.call("raw", path, nil, &b); err != nil {
+			b, err := s.mediaBytes(path)
+			if err != nil {
 				return err
 			}
 			cfg, _, err := image.DecodeConfig(bytes.NewReader(b))

@@ -17,7 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const version = "0.18.4"
+const version = "0.19.0"
 const defaultSite = "https://52dmeme.com"
 
 type room struct {
@@ -39,6 +39,7 @@ type room struct {
 	since           int64
 }
 type model struct {
+	linkJobs int
 	dmState
 	bridge            *chatBridge
 	sendUI            func(tea.Msg)
@@ -181,6 +182,9 @@ func (r *room) merge(list []message) {
 			if msg.ID == r.reply {
 				r.replyDraft = reference(msg)
 			}
+			if r.messages[i].Body == msg.Body && !msg.Deleted {
+				msg.links = r.messages[i].links
+			}
 			r.messages[i] = msg
 		} else {
 			byID[msg.ID] = len(r.messages)
@@ -237,7 +241,7 @@ func (m *model) refresh(before int) tea.Cmd {
 		if before != 0 {
 			after = 0
 			since = 0
-		} else if !ahead && !last.IsZero() {
+		} else if after != 0 && !ahead && !last.IsZero() {
 			var state socketState
 			if err := s.call("state", "", g, &state); err != nil {
 				result.err = err
@@ -253,17 +257,14 @@ func (m *model) refresh(before int) tea.Cmd {
 			}
 		}
 		result.read = true
-		result.h, result.err = s.read(g, after, since, before)
+		if before == 0 && after == 0 && anchor > 0 {
+			result.err = s.call("GET", fmt.Sprintf("/api/chat/groups/%d/messages?around=%d", g, anchor), nil, &result.h)
+		} else {
+			result.h, result.err = s.read(g, after, since, before)
+		}
 		if result.err == nil && before == 0 {
 			if ahead {
 				result.h.MoreAfter = result.h.More
-			}
-			if after == 0 && anchor > 0 && len(result.h.Items) > 0 && anchor < result.h.Items[0].ID {
-				var window history
-				result.err = s.call("GET", fmt.Sprintf("/api/chat/groups/%d/messages?around=%d", g, anchor), nil, &window)
-				if result.err == nil && len(window.Items) > 0 {
-					result.h = window
-				}
 			}
 			if result.h.MoreAfter {
 				return result
@@ -283,6 +284,7 @@ func (m *model) refresh(before int) tea.Cmd {
 
 // Keep only a short window of full-color thumbnails. Fetch other attachments on demand.
 func (m *model) images() tea.Cmd {
+	preview := m.previewLinks()
 	urls, urgent, keep := m.imageQueue()
 	if len(m.cache) > 20 && m.s != nil && !m.zoom {
 		for u := range m.cache {
@@ -291,7 +293,7 @@ func (m *model) images() tea.Cmd {
 			}
 		}
 	}
-	var cmds []tea.Cmd
+	cmds := []tea.Cmd{preview}
 	for i, u := range urls {
 		if m.active >= 3 || i >= urgent && m.active >= 2 {
 			break
@@ -618,7 +620,7 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = "独立窗口已关闭，请退出后重新登录"
 			return m, nil
 		}
-		return m, tea.Batch(m.syncDM(), m.syncGroups(), m.refresh(0), later(650*time.Millisecond))
+		return m, tea.Batch(m.previewLinks(), m.syncDM(), m.syncGroups(), m.refresh(0), later(650*time.Millisecond))
 	case update:
 		if v.serial != m.serial {
 			return m, nil
@@ -684,20 +686,25 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		if !v.older && !m.bot && m.dm == nil {
+			r.receipt = max(r.receipt, v.h.LastRead)
 			r.liveCounts(v.h.Items, v.h.Changed)
 		}
 		r.merge(v.h.Items)
 		if !v.older {
 			r.ahead = v.h.MoreAfter
 			if r.selected != 0 && (len(r.messages) == 0 || r.messages[r.current()].ID != r.selected) {
-				r.selected = 0
-				m.scroll = 0
+				// History may be trimmed. Resume at the next accessible message.
+				anchor := r.selected
+				r.selected, m.scroll = 0, 0
 				for _, msg := range r.messages {
-					if msg.ID > 0 {
+					if msg.ID >= anchor {
 						r.selected = msg.ID
 						break
 					}
 				}
+			}
+			if r.after == 0 && !r.ahead && m.scroll == 0 && r.current() == len(r.messages)-1 && m.dm == nil && !m.bot {
+				r.selected = 0
 			}
 		}
 		if v.older {
@@ -714,6 +721,9 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 				if msg.ID == patch.ID {
 					if m.dm != nil && patch.Deleted && r.reply == msg.ID {
 						r.clearReply()
+					}
+					if msg.Body == patch.Body && !patch.Deleted {
+						patch.links = msg.links
 					}
 					r.messages[i] = patch
 					break
@@ -732,6 +742,25 @@ func (m *model) Update(raw tea.Msg) (tea.Model, tea.Cmd) {
 			m.lastRead = time.Time{}
 		}
 		return m, tea.Batch(m.images(), m.prefetchHistory())
+	case linkResult:
+		m.linkJobs--
+		if v.serial == m.serial && m.dm == nil && !m.book.NoLinks {
+			for i := range m.room().messages {
+				item := &m.room().messages[i]
+				if item.ID == v.id && item.Body == v.body && !item.Deleted {
+					for _, card := range v.cards {
+						for _, pic := range card.pictures {
+							if previewMediaPath.MatchString(pic.U) {
+								delete(m.cache, pic.U)
+							}
+						}
+					}
+					item.links = v.cards
+					break
+				}
+			}
+		}
+		return m, m.images()
 	case picture:
 		if _, requested := m.cache[v.url]; requested {
 			m.cache[v.url] = &v
@@ -1012,6 +1041,9 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		case "c":
 			return m.copyImage(r.messages[i], m.index, m.rawPhoto)
 		case "y":
+			if pics[m.index].linked {
+				return m.report(errors.New("链接预览不支持下载"))
+			}
 			if r.messages[i].ViewOnly {
 				return m.report(fmt.Errorf("仅可查看此图片"))
 			}
@@ -1030,7 +1062,7 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			return m.download(u, "")
 		case "s":
 			pic := pics[m.index]
-			if r.messages[i].ViewOnly || pic.B != 0 || pic.K == "v" || pic.video() {
+			if pic.linked || r.messages[i].ViewOnly || pic.B != 0 || pic.K == "v" || pic.video() {
 				m.status = "该图片无法添加表情"
 				return nil
 			}
@@ -1083,6 +1115,10 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			}
 			if m.s != nil && pics[m.index].B == 0 {
 				u := pics[m.index].originalURL()
+				if strings.HasPrefix(u, "https://") {
+					m.closePhoto()
+					return m.confirmExternal(u)
+				}
 				s := m.s
 				return func() tea.Msg {
 					if e := s.original(u); e != nil {

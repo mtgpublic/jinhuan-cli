@@ -15,6 +15,8 @@ import (
 )
 
 type group struct {
+	Latest          *struct{ ID int }
+	LastRead        int `json:"last_read"`
 	Abyss           *struct{}
 	Grant           *exileGrant `json:"roulette_grant"`
 	AtMe            int         `json:"at_me"`
@@ -28,6 +30,7 @@ type group struct {
 	Unread          int
 }
 type media struct {
+	linked        bool
 	U, K, N, V, O string
 	B, C          int
 }
@@ -53,6 +56,7 @@ type boost struct {
 	Mine           bool
 }
 type message struct {
+	links        []linkCard
 	Exile        *exileVote
 	ViewOnly     bool `json:"autumn_view_only"`
 	BotSpace     bool `json:"bot_space"`
@@ -78,6 +82,15 @@ type message struct {
 }
 
 func (m message) pics() []media {
+	out := m.attachments()
+	if !m.Deleted && !m.Expired {
+		for _, card := range m.links {
+			out = append(out, card.pictures...)
+		}
+	}
+	return out
+}
+func (m message) attachments() []media {
 	if m.Deleted || m.Expired {
 		return nil
 	}
@@ -97,6 +110,7 @@ func safeImage(s string) bool {
 }
 
 type history struct {
+	LastRead       int  `json:"last_read"`
 	CanManage      bool `json:"can_manage"`
 	MoreAfter      bool `json:"more_after"`
 	Items, Changed []message

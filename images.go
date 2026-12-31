@@ -98,6 +98,15 @@ func loadPicture(s *session, u string) tea.Cmd {
 		var b []byte
 		if s == nil {
 			b = dusk
+		} else if previewMediaPath.MatchString(u) || strings.HasPrefix(u, "https://") {
+			b, p.err = s.mediaBytes(u)
+			if p.err == nil && clipType(b) != "" {
+				var a *attachment
+				a, p.err = prepareMedia(s.ctx, b)
+				if p.err == nil {
+					b = a.poster
+				}
+			}
 		} else if safeImage(u) {
 			for i := 0; i < 2; i++ {
 				if s.native == nil {
@@ -137,7 +146,8 @@ func loadPicture(s *session, u string) tea.Cmd {
 }
 
 func (s *session) original(path string) error {
-	if !safeImage(path) {
+
+	if !safeImage(path) && !previewMediaPath.MatchString(path) {
 		return errors.New("图片路径无效")
 	}
 	if s.native != nil {

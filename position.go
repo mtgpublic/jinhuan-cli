@@ -11,8 +11,9 @@ import (
 	"time"
 )
 
-type position struct{ ID, Scroll int }
+type position struct{ ID, Scroll, Tail int }
 type reading struct {
+	NoLinks                                bool
 	VideoPercent                           int `json:",omitempty"`
 	OwnLeft, ClassicColors                 bool
 	Title                                  titleSettings
@@ -28,8 +29,23 @@ type reading struct {
 }
 
 func (m *model) openPositions() {
+	defer func() {
+		for _, g := range m.groups {
+			if g.ID == m.book.Last {
+				m.g = g.ID
+				break
+			}
+		}
+		m.restore()
+	}()
 	dir, err := os.UserConfigDir()
-	if err != nil || m.s.account == "" || m.memoryOnly {
+	if m.memoryOnly {
+		m.status = "不保存模式 · 重登后按服务器已读进度续读"
+		return
+	}
+	if err != nil || m.s.account == "" {
+		m.status = "本机记录不可用 · 本次按服务器已读进度续读"
+		m.memoryOnly = true
 		return
 	}
 	root := filepath.Join(dir, "jinhuan-cli")
@@ -60,30 +76,43 @@ func (m *model) openPositions() {
 	p.path = path
 	m.s.disk = &stickerDisk{aead: a, dir: filepath.Join(root, stickerFolder), scope: fmt.Sprintf("%x", key)}
 	m.masked = p.Mask
-	if p.Rooms == nil {
-		p.Rooms = map[int]position{}
-	}
-	for _, g := range m.groups {
-		if g.ID == p.Last {
-			m.g = g.ID
-		}
-	}
-	m.restore()
 }
+
 func (m *model) restore() {
+	r := m.room()
 	pos := m.book.Rooms[m.g]
-	m.room().selected = pos.ID
+	for _, g := range m.groups {
+		if g.ID != m.g {
+			continue
+		}
+		r.receipt = max(r.receipt, g.LastRead)
+		// Legacy bookmarks have no tail. Preserve intentional scrollback.
+		if pos.ID == 0 || pos.Tail > 0 && r.receipt > pos.Tail {
+			pos = position{}
+			if g.Unread > 0 && (g.Latest == nil || g.Latest.ID > r.receipt) {
+				pos.ID = max(1, r.receipt)
+			}
+		}
+		break
+	}
+	r.selected = pos.ID
 	m.scroll = max(0, pos.Scroll)
 }
+
 func (m *model) remember() {
 	p := &m.book
-	if p.path == "" {
-		return
+	if !m.bot && m.dm == nil && m.g > 0 {
+		r := m.room()
+		if i := r.current(); i >= 0 && (r.selected == 0 || r.messages[i].ID == r.selected) {
+			if p.Rooms == nil {
+				p.Rooms = map[int]position{}
+			}
+			p.Last = m.g
+			p.Rooms[m.g] = position{ID: r.messages[i].ID, Scroll: m.scroll, Tail: max(r.receipt, r.messages[len(r.messages)-1].ID)}
+		}
 	}
-	r := m.room()
-	p.Last = m.g
-	if i := r.current(); !m.bot && m.dm == nil && i >= 0 {
-		p.Rooms[m.g] = position{r.messages[i].ID, m.scroll}
+	if p.path == "" || m.memoryOnly {
+		return
 	}
 	data, e := json.Marshal(p)
 	digest := sha256.Sum256(data)

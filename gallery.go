@@ -256,6 +256,9 @@ func (m *model) tools(count int, pic media, viewOnly bool) string {
 		items = append(items, control{"C 复制", "c"})
 	}
 	for _, item := range items {
+		if pic.linked && (item.key == "s" || item.key == "y") {
+			continue
+		}
 		if viewOnly && (item.key == "s" || item.key == "c" || item.key == "y" || item.key == "o") {
 			continue
 		}

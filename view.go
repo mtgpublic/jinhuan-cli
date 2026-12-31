@@ -347,11 +347,14 @@ func (m *model) messageLines(msg message, w, h int, selected bool) ([]string, ma
 			lines = append(lines, body+sky("文件  ")+ansi.Truncate(simple(a.N), w-13, "…"))
 		}
 	}
-	if pics := msg.pics(); len(pics) > 0 {
+	if pics := msg.attachments(); len(pics) > 0 {
 		if msg.Body != "" {
 			lines = append(lines, "")
 		}
 		lines = m.mediaRows(msg.ID, pics, w, h, lines, links)
+	}
+	if len(msg.links) > 0 {
+		lines = m.showLinks(msg, w, h, lines, links)
 	}
 	if len(msg.Reactions) > 0 {
 		row := body

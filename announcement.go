@@ -13,8 +13,10 @@ import (
 // Ship the notes with the binary so manual replacements and offline starts
 // show the changes for the running version, even if another release exists.
 var releaseNotes = []string{
-	"修复视频底部换帧时的黑条闪烁",
-	"连续播放时直接更新 Sixel 画面",
+	"群聊链接显示域名、标题和摘要",
+	"重登群聊可接着上次的位置读",
+	"图片直接看，视频点封面原位播",
+	"输入 /links 开关链接预览",
 }
 
 // Only this release includes the retrospective. Future versions use releaseNotes alone.

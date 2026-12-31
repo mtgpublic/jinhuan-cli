@@ -24,7 +24,7 @@ func (v media) originalURL() string {
 	}
 	return v.U
 }
-func (v media) video() bool { return safeImage(v.V) }
+func (v media) video() bool { return safeImage(v.V) || v.linked && v.V != "" }
 func (v media) kindLabel() string {
 	if v.animated() {
 		return "动图"
@@ -95,7 +95,7 @@ func (d *clipDecoder) sample(play, mute bool, seek, w, h int, replay bool) (clip
 }
 
 func (v media) animated() bool {
-	return !v.video() && safeImage(v.U) && (v.K == "g" || strings.HasSuffix(strings.ToLower(v.U), ".gif"))
+	return !v.video() && (safeImage(v.U) || v.linked) && (v.K == "g" || strings.HasSuffix(strings.ToLower(v.U), ".gif"))
 }
 func (v media) playURL() string {
 	if v.animated() {
@@ -237,7 +237,7 @@ func (m *model) sampleVideo() tea.Cmd {
 		result := clipResult{p: p}
 		if !ready {
 			var b []byte
-			result.err = s.call("raw", p.url, nil, &b)
+			b, result.err = s.mediaBytes(p.url)
 			if result.err == nil && p.decoder == nil {
 				result.gif, result.err = openGIF(b)
 				return result

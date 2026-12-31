@@ -99,6 +99,9 @@ func (m *model) messageMenu(msg message, index int) tea.Cmd {
 			p.add("查看全文", func() tea.Cmd { m.showText("消息全文", msg.Body); return nil })
 		}
 	}
+	for i, card := range msg.links {
+		p.add("链接详情 · "+card.host, func() tea.Cmd { return m.linkInfo(id, i) })
+	}
 	if pics := msg.pics(); len(pics) > 0 {
 		index = min(index, len(pics)-1)
 		pic := pics[index]
@@ -115,11 +118,11 @@ func (m *model) messageMenu(msg message, index int) tea.Cmd {
 				label = "复制当前图片（已打码）"
 			}
 			p.add(label, func() tea.Cmd { return m.copyImage(msg, index, false) })
-			if m.dm == nil {
+			if m.dm == nil && !pic.linked {
 				p.add(fmt.Sprintf("添加表情 · 第 %d 张", index+1), func() tea.Cmd { return m.addSticker(id, index, pic.U) })
 			}
 		}
-		if pic.B == 0 && !msg.ViewOnly {
+		if pic.B == 0 && !msg.ViewOnly && !pic.linked {
 			p.add("复制图片链接", func() tea.Cmd { return m.copyText(m.site + pic.U) })
 			if m.s != nil {
 				if pic.video() {
